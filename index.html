@@ -1,0 +1,2384 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F4EBDD">
+<title>折光</title>
+<style>
+  /* 全畫面都是遊戲：不捲動、不下拉重新整理、不雙擊縮放、不長按選字 */
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #F4EBDD; overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  body { position: fixed; left: 0; top: 0; font: 700 15px/1.5 "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", "WenQuanYi Zen Hei", sans-serif; color: #29361F; }
+  #view { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #board { position: fixed; cursor: pointer; touch-action: none; }
+  /* 三個按鈕的圖形畫在畫布上；這裡只是透明的觸控範圍（main.js 保證至少 44×44 CSS px） */
+  .tap { position: fixed; display: none; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-appearance: none; appearance: none; color: transparent; font-size: 0; }
+  .tap:focus-visible, #board:focus-visible { outline: 3px solid #29361F; outline-offset: 2px; }
+  /* 量瀏海與手勢列安全邊距用的隱形元素 */
+  #safe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+  /* 畫面上的字都畫在畫布裡；這三行是給螢幕報讀與自動測試讀的同一份文字 */
+  .mirror { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #nomodule { display: none; position: fixed; left: 24px; right: 24px; top: 24px; padding: 12px 0; border-top: 7px solid #F0603F; border-bottom: 7px solid #F0603F; background: #F4EBDD; font-weight: 700; -webkit-user-select: text; user-select: text; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="board" role="application" aria-label="棋盤"></div>
+<button id="waitbtn" class="tap" type="button" aria-label="等待或蓄光"></button>
+<button id="restartbtn" class="tap" type="button" aria-label="重來"></button>
+<button id="helpbtn" class="tap" type="button" aria-label="說明"></button>
+<div id="safe"></div>
+<div id="status" class="mirror" aria-live="polite">載入中</div>
+<div id="tide" class="mirror" aria-live="polite"></div>
+<div id="message" class="mirror" aria-live="assertive"></div>
+<div id="nomodule">遊戲程式沒有載入。這個頁面用原生 ES modules，瀏覽器不允許從 file:// 直接載入。請在 game 資料夾執行 <code>python3 -m http.server 8000</code>，再開 http://localhost:8000/ ；或直接開 dist/index.html（單檔版）。</div>
+<script>
+(() => {
+  // src/sim/rng.js
+  function rngNext(r) {
+    r.s = r.s + 1831565813 >>> 0;
+    let t = r.s;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  function rngInt(r, n) {
+    return Math.floor(rngNext(r) * n);
+  }
+
+  // src/sim/state.js
+  var W = 7;
+  var H = 7;
+  var FLOORS = 5;
+  var MAX_HP = 3;
+  var MAX_ENERGY = 3;
+  var MIN_SPAWN_DIST = 3;
+  var DIRS = { U: [0, -1], R: [1, 0], D: [0, 1], L: [-1, 0] };
+  var DIR_KEYS = ["U", "R", "D", "L"];
+  var ACTIONS = ["U", "D", "L", "R", "SU", "SD", "SL", "SR", "W"];
+  var inBounds = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+  var isWall = (s, x, y) => s.walls[y * W + x] === 1;
+  var enemyAt = (s, x, y) => s.enemies.find((e) => e.x === x && e.y === y) || null;
+  var VARIANTS = ["A", "B", "C"];
+  var DEFAULT_RULES = { variant: "B", t0: 6, k: 5, shields: 2, facing: "last" };
+  var DEFAULT_VARIANT = DEFAULT_RULES.variant;
+  var OPPOSITE = { U: "D", D: "U", L: "R", R: "L" };
+  var MAX_DARK = 2;
+  var ring = (x, y) => Math.min(x, y, W - 1 - x, H - 1 - y);
+  var isDark = (s, x, y) => ring(x, y) < s.dark;
+  function tideCountdown(s) {
+    if (s.t0 <= 0 || s.dark >= MAX_DARK) return null;
+    return Math.max(1, s.t0 + s.k * s.dark - s.floorTurn);
+  }
+  function newGame(seed, opts) {
+    const o = Object.assign({}, DEFAULT_RULES, opts || {});
+    const int = (v, d) => Number.isInteger(v) && v >= 0 ? v : d;
+    const s = {
+      seed: seed >>> 0,
+      rng: { s: seed >>> 0 },
+      variant: VARIANTS.includes(o.variant) ? o.variant : DEFAULT_RULES.variant,
+      t0: int(o.t0, DEFAULT_RULES.t0),
+      k: Math.max(1, int(o.k, DEFAULT_RULES.k)),
+      shields: int(o.shields, DEFAULT_RULES.shields),
+      facing: o.facing === "intent" ? "intent" : "last",
+      dark: 0,
+      // 已變暗的圈數
+      floorTurn: 0,
+      // 這一層已過的回合數
+      floor: 1,
+      turn: 0,
+      hp: MAX_HP,
+      energy: MAX_ENERGY,
+      px: 3,
+      py: 3,
+      walls: [],
+      enemies: [],
+      shards: [],
+      nextId: 1,
+      status: "playing",
+      // playing | won | lost
+      death: null,
+      // { turn, floor, by }
+      log: []
+    };
+    genFloor(s);
+    return s;
+  }
+  function bfs(s, sx, sy, blocked) {
+    const dist = new Array(W * H).fill(-1);
+    const queue = [[sx, sy]];
+    dist[sy * W + sx] = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const [x, y] = queue[i];
+      for (const k of DIR_KEYS) {
+        const nx = x + DIRS[k][0];
+        const ny = y + DIRS[k][1];
+        if (!inBounds(nx, ny) || isWall(s, nx, ny)) continue;
+        if (dist[ny * W + nx] !== -1) continue;
+        if (blocked && blocked(nx, ny)) continue;
+        dist[ny * W + nx] = dist[y * W + x] + 1;
+        queue.push([nx, ny]);
+      }
+    }
+    return dist;
+  }
+  function allOpenCellsConnected(s) {
+    const dist = bfs(s, s.px, s.py, null);
+    for (let i = 0; i < W * H; i++) {
+      if (s.walls[i] === 0 && dist[i] === -1) return false;
+    }
+    return true;
+  }
+  function genFloor(s) {
+    for (; ; ) {
+      const walls = new Array(W * H).fill(0);
+      const count = 3 + rngInt(s.rng, 3);
+      let placed = 0;
+      while (placed < count) {
+        const i = rngInt(s.rng, W * H);
+        if (walls[i] === 1 || i === s.py * W + s.px) continue;
+        walls[i] = 1;
+        placed++;
+      }
+      s.walls = walls;
+      if (allOpenCellsConnected(s)) break;
+    }
+    const total = s.floor + 1;
+    const turrets = s.floor >= 2 ? Math.floor(s.floor / 2) : 0;
+    const shields = s.floor >= 3 ? Math.min(s.shields, Math.ceil((s.floor - 2) / 2)) : 0;
+    s.enemies = [];
+    while (s.enemies.length < total) {
+      const x = rngInt(s.rng, W);
+      const y = rngInt(s.rng, H);
+      if (isWall(s, x, y) || enemyAt(s, x, y)) continue;
+      if (Math.abs(x - s.px) + Math.abs(y - s.py) < MIN_SPAWN_DIST) continue;
+      const i = s.enemies.length;
+      const type = i < total - turrets - shields ? "C" : i < total - turrets ? "S" : "T";
+      s.enemies.push({ id: s.nextId++, type, x, y, face: null, intent: null });
+    }
+    s.shards = [];
+    s.dark = 0;
+    s.floorTurn = 0;
+    computeIntents(s);
+    for (const e of s.enemies) if (e.type === "S") e.face = intentDir(e, e.intent);
+  }
+  function computeIntents(s) {
+    const toPlayer = bfs(s, s.px, s.py, null);
+    for (const e of s.enemies) {
+      e.intent = e.type === "T" ? turretIntent(s, e) : chaserIntent(s, e, toPlayer);
+      if (e.type === "S" && s.facing === "intent") e.face = intentDir(e, e.intent);
+    }
+  }
+  function intentDir(e, it) {
+    if (!it || it.k !== "move") return null;
+    return it.x > e.x ? "R" : it.x < e.x ? "L" : it.y > e.y ? "D" : "U";
+  }
+  function chaserIntent(s, e, toPlayer) {
+    const dx = s.px - e.x;
+    const dy = s.py - e.y;
+    const hx = dx > 0 ? "R" : "L";
+    const vy = dy > 0 ? "D" : "U";
+    const pref = Math.abs(dx) >= Math.abs(dy) ? [hx, vy] : [vy, hx];
+    const order = pref.concat(DIR_KEYS.filter((k) => !pref.includes(k)));
+    let best = null;
+    let bestD = Infinity;
+    for (const k of order) {
+      const nx = e.x + DIRS[k][0];
+      const ny = e.y + DIRS[k][1];
+      if (!inBounds(nx, ny) || isWall(s, nx, ny)) continue;
+      const d = toPlayer[ny * W + nx];
+      if (d === -1) continue;
+      if (d < bestD) {
+        bestD = d;
+        best = { k: "move", x: nx, y: ny };
+      }
+    }
+    return best || { k: "none" };
+  }
+  function lineToPlayer(s, x, y) {
+    if (x === s.px && y === s.py) return null;
+    let k;
+    if (x === s.px) k = s.py > y ? "D" : "U";
+    else if (y === s.py) k = s.px > x ? "R" : "L";
+    else return null;
+    let cx = x + DIRS[k][0];
+    let cy = y + DIRS[k][1];
+    while (cx !== s.px || cy !== s.py) {
+      if (isWall(s, cx, cy)) return null;
+      cx += DIRS[k][0];
+      cy += DIRS[k][1];
+    }
+    return k;
+  }
+  function turretIntent(s, e) {
+    const k = lineToPlayer(s, e.x, e.y);
+    if (k) {
+      const cells = [];
+      let cx2 = e.x + DIRS[k][0];
+      let cy2 = e.y + DIRS[k][1];
+      while (inBounds(cx2, cy2) && !isWall(s, cx2, cy2)) {
+        cells.push([cx2, cy2]);
+        cx2 += DIRS[k][0];
+        cy2 += DIRS[k][1];
+      }
+      return { k: "fire", dir: k, cells };
+    }
+    const fromMe = bfs(s, e.x, e.y, (x, y) => x === s.px && y === s.py);
+    let target = -1;
+    for (let i = 0; i < W * H; i++) {
+      if (fromMe[i] <= 0) continue;
+      if (!lineToPlayer(s, i % W, (i - i % W) / W)) continue;
+      if (target === -1 || fromMe[i] < fromMe[target]) target = i;
+    }
+    if (target === -1) return { k: "none" };
+    let cx = target % W;
+    let cy = (target - cx) / W;
+    while (fromMe[cy * W + cx] > 1) {
+      for (const d of DIR_KEYS) {
+        const nx = cx + DIRS[d][0];
+        const ny = cy + DIRS[d][1];
+        if (inBounds(nx, ny) && fromMe[ny * W + nx] === fromMe[cy * W + cx] - 1) {
+          cx = nx;
+          cy = ny;
+          break;
+        }
+      }
+    }
+    return { k: "move", x: cx, y: cy };
+  }
+  function dashPath(s, dir) {
+    const [dx, dy] = DIRS[dir];
+    const cells = [];
+    const kills = [];
+    let blocked = null;
+    let x = s.px + dx;
+    let y = s.py + dy;
+    while (inBounds(x, y) && !isWall(s, x, y)) {
+      const e = enemyAt(s, x, y);
+      if (e && e.type === "S" && e.face === OPPOSITE[dir]) {
+        blocked = e;
+        break;
+      }
+      cells.push([x, y]);
+      if (e) kills.push(e);
+      x += dx;
+      y += dy;
+    }
+    return { cells, kills, blocked };
+  }
+  function isLegal(s, a) {
+    if (s.status !== "playing") return false;
+    if (a === "W") return true;
+    if (typeof a !== "string") return false;
+    if (a.length === 1 && DIRS[a]) {
+      const x = s.px + DIRS[a][0];
+      const y = s.py + DIRS[a][1];
+      return inBounds(x, y) && !isWall(s, x, y) && !enemyAt(s, x, y);
+    }
+    if (a.length === 2 && a[0] === "S" && DIRS[a[1]]) {
+      return s.energy > 0 && dashPath(s, a[1]).cells.length > 0;
+    }
+    return false;
+  }
+  function legalActions(s) {
+    return ACTIONS.filter((a) => isLegal(s, a));
+  }
+
+  // src/sim/step.js
+  function cloneState(s) {
+    return {
+      seed: s.seed,
+      rng: { s: s.rng.s },
+      variant: s.variant,
+      t0: s.t0,
+      k: s.k,
+      shields: s.shields,
+      facing: s.facing,
+      dark: s.dark,
+      floorTurn: s.floorTurn,
+      floor: s.floor,
+      turn: s.turn,
+      hp: s.hp,
+      energy: s.energy,
+      px: s.px,
+      py: s.py,
+      walls: s.walls,
+      // 同一層內不變；換層時 genFloor 會換新陣列
+      enemies: s.enemies.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, face: e.face, intent: e.intent })),
+      shards: s.shards.map((c) => ({ x: c.x, y: c.y })),
+      nextId: s.nextId,
+      status: s.status,
+      death: s.death,
+      log: s.log.slice()
+    };
+  }
+  function step(state2, action) {
+    if (!isLegal(state2, action)) return state2;
+    const s = cloneState(state2);
+    const events = [];
+    const hurt = (by) => {
+      if (s.status !== "playing") return;
+      s.hp--;
+      events.push({ type: "hurt", by, hp: s.hp });
+      if (s.hp <= 0) {
+        s.status = "lost";
+        s.death = { turn: s.turn, floor: s.floor, by };
+        events.push({ type: "death", by });
+      }
+    };
+    const entry = { turn: state2.turn + 1, floor: state2.floor, action, legal: legalActions(state2).length, events };
+    s.turn++;
+    const touched = [[s.px, s.py]];
+    const oldShards = s.shards;
+    const newShards = [];
+    if (action.length === 1 && action !== "W") {
+      s.px += DIRS[action][0];
+      s.py += DIRS[action][1];
+      touched.push([s.px, s.py]);
+    } else if (action[0] === "S") {
+      s.energy--;
+      const path = dashPath(s, action[1]);
+      for (const c of path.cells) touched.push(c);
+      for (const e of path.kills) {
+        events.push({ type: "kill", enemy: e.type, x: e.x, y: e.y });
+        newShards.push({ x: e.x, y: e.y });
+      }
+      s.enemies = s.enemies.filter((e) => !path.kills.includes(e));
+      const end = path.cells[path.cells.length - 1];
+      s.px = end[0];
+      s.py = end[1];
+    } else if (action === "W") {
+      const can = s.variant === "B" && s.energy === 0 || s.variant === "C" && s.energy < MAX_ENERGY;
+      if (can) {
+        s.energy++;
+        events.push({ type: "charge", energy: s.energy });
+      }
+    }
+    const left = newShards;
+    for (const c of oldShards) {
+      if (touched.some((t) => t[0] === c.x && t[1] === c.y)) {
+        s.energy = Math.min(MAX_ENERGY, s.energy + 1);
+        events.push({ type: "shard", x: c.x, y: c.y, energy: s.energy });
+      } else {
+        left.push(c);
+      }
+    }
+    s.shards = left;
+    if (s.enemies.length === 0) {
+      if (s.shards.length) {
+        const before = s.energy;
+        s.energy = Math.min(MAX_ENERGY, s.energy + s.shards.length);
+        events.push({ type: "recycle", shards: s.shards.length, gained: s.energy - before, energy: s.energy });
+        s.shards = [];
+      }
+      if (s.floor >= FLOORS) {
+        s.status = "won";
+        events.push({ type: "win" });
+      } else {
+        s.floor++;
+        genFloor(s);
+        events.push({ type: "floor", floor: s.floor });
+      }
+    } else {
+      for (const e of s.enemies) {
+        const it = e.intent;
+        let hit = false;
+        if (it.k === "move") {
+          if (e.type === "S" && s.facing === "last") e.face = intentDir(e, it);
+          if (it.x === s.px && it.y === s.py) {
+            hit = e.type !== "T";
+          } else if (!isWall(s, it.x, it.y) && !enemyAt(s, it.x, it.y)) {
+            e.x = it.x;
+            e.y = it.y;
+          }
+        } else if (it.k === "fire") {
+          hit = it.cells.some((c) => c[0] === s.px && c[1] === s.py);
+        }
+        if (hit) hurt(e.type);
+      }
+      if (s.status === "playing") {
+        s.floorTurn++;
+        if (s.t0 > 0 && s.dark < MAX_DARK && s.floorTurn >= s.t0 + s.k * s.dark) {
+          s.dark++;
+          events.push({ type: "tide", dark: s.dark });
+        }
+        if (isDark(s, s.px, s.py)) hurt("D");
+      }
+      computeIntents(s);
+    }
+    s.log.push(entry);
+    return s;
+  }
+
+  // src/sim/hash.js
+  function intentStr(it) {
+    if (!it) return "-";
+    if (it.k === "move") return "m" + it.x + "," + it.y;
+    if (it.k === "fire") return "f" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";");
+    return "n";
+  }
+  function serialize(s) {
+    return [
+      s.seed,
+      s.rng.s,
+      s.variant,
+      s.t0,
+      s.k,
+      s.shields,
+      s.facing,
+      s.dark,
+      s.floorTurn,
+      s.floor,
+      s.turn,
+      s.hp,
+      s.energy,
+      s.px,
+      s.py,
+      s.walls.join(""),
+      s.enemies.map((e) => e.id + e.type + e.x + "," + e.y + (e.face || "-") + intentStr(e.intent)).join("|"),
+      s.shards.map((c) => c.x + "," + c.y).join("|"),
+      s.nextId,
+      s.status,
+      s.death ? s.death.turn + ":" + s.death.floor + ":" + s.death.by : "-",
+      s.log.map((l) => l.turn + ":" + l.floor + l.action + l.legal + JSON.stringify(l.events)).join("|")
+    ].join("/");
+  }
+  function hash(s) {
+    const str = serialize(s);
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, "0");
+  }
+
+  // src/input.js
+  var KEY_DIR = {
+    ArrowUp: "U",
+    ArrowDown: "D",
+    ArrowLeft: "L",
+    ArrowRight: "R",
+    KeyW: "U",
+    KeyS: "D",
+    KeyA: "L",
+    KeyD: "R"
+  };
+  function cellToAction(state2, cx, cy) {
+    const dx = cx - state2.px;
+    const dy = cy - state2.py;
+    if (dx === 0 && dy === 0) return "W";
+    if (dx !== 0 && dy !== 0) return null;
+    const dir = dx > 0 ? "R" : dx < 0 ? "L" : dy > 0 ? "D" : "U";
+    const far = Math.abs(dx) + Math.abs(dy) > 1;
+    return far || enemyAt(state2, cx, cy) ? "S" + dir : dir;
+  }
+  var DRAG_MIN_CELLS = 0.45;
+  var DRAG_MIN_PX = 18;
+  var TAP_SLOP_PX = 10;
+  function attachInput(board, getState, handlers) {
+    window.addEventListener("keydown", (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (ev.repeat) return;
+      const key = ev.code;
+      if (key === "KeyH" || key === "Slash") {
+        ev.preventDefault();
+        handlers.help();
+      } else if (handlers.helpOpen()) {
+        ev.preventDefault();
+        handlers.help(false);
+      } else if (key === "KeyR") {
+        ev.preventDefault();
+        handlers.restart();
+      } else if (key === "Space") {
+        ev.preventDefault();
+        handlers.act("W");
+      } else if (KEY_DIR[key]) {
+        ev.preventDefault();
+        handlers.act((ev.shiftKey ? "S" : "") + KEY_DIR[key]);
+      }
+    });
+    const cellOf = (ev) => {
+      const rect2 = board.getBoundingClientRect();
+      const cx = Math.floor((ev.clientX - rect2.left) / rect2.width * W);
+      const cy = Math.floor((ev.clientY - rect2.top) / rect2.height * H);
+      return cx >= 0 && cy >= 0 && cx < W && cy < H ? [cx, cy] : null;
+    };
+    const sameCell = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
+    let g = null;
+    board.addEventListener("pointerdown", (ev) => {
+      if (!ev.isPrimary || ev.pointerType === "mouse" && ev.button !== 0) return;
+      handlers.pointer(ev.pointerType);
+      ev.preventDefault();
+      try {
+        board.setPointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+      const s = getState();
+      const cell = cellOf(ev);
+      const touch = ev.pointerType !== "mouse";
+      g = {
+        id: ev.pointerId,
+        touch,
+        cell,
+        x: ev.clientX,
+        y: ev.clientY,
+        dragged: false,
+        dir: null,
+        moved: 0,
+        fromPlayer: !!cell && s.status === "playing" && !handlers.helpOpen() && cell[0] === s.px && cell[1] === s.py
+      };
+      if (touch) handlers.hover(null);
+    });
+    board.addEventListener("pointermove", (ev) => {
+      if (g && ev.pointerId === g.id) {
+        if (!g.fromPlayer) return;
+        const rect2 = board.getBoundingClientRect();
+        const dx = ev.clientX - g.x, dy = ev.clientY - g.y;
+        const min = Math.max(DRAG_MIN_PX, rect2.width / W * DRAG_MIN_CELLS);
+        g.moved = Math.max(g.moved, Math.hypot(dx, dy));
+        let dir = null;
+        if (Math.hypot(dx, dy) >= min && !sameCell(cellOf(ev), g.cell)) dir = Math.abs(dx) >= Math.abs(dy) ? dx > 0 ? "R" : "L" : dy > 0 ? "D" : "U";
+        if (dir && !g.dragged) g.dragged = true;
+        if (g.dragged && (dir !== g.dir || !handlers.aim())) {
+          g.dir = dir;
+          handlers.setAim({ mode: "drag", dir });
+        }
+        return;
+      }
+      if (!g && ev.pointerType === "mouse") handlers.hover(cellOf(ev));
+    });
+    const end = (ev, cancelled) => {
+      if (!g || ev.pointerId !== g.id) return;
+      const gg = g;
+      g = null;
+      try {
+        board.releasePointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+      if (gg.dragged) {
+        const dir = gg.dir;
+        handlers.setAim(null);
+        if (!cancelled && dir) handlers.act("S" + dir);
+        return;
+      }
+      if (cancelled) return;
+      if (gg.fromPlayer && gg.moved > TAP_SLOP_PX) return;
+      if (handlers.helpOpen()) {
+        handlers.help(false);
+        return;
+      }
+      const s = getState();
+      if (s.status !== "playing") {
+        handlers.tapRestart(gg.touch);
+        return;
+      }
+      const cell = cellOf(ev);
+      if (!cell || gg.touch && !sameCell(cell, gg.cell)) {
+        handlers.setAim(null);
+        return;
+      }
+      const a = cellToAction(s, cell[0], cell[1]);
+      if (!a) {
+        handlers.setAim(null);
+        return;
+      }
+      if (gg.touch && a[0] === "S" && isLegal(s, a)) {
+        const aim2 = handlers.aim();
+        if (aim2 && aim2.mode === "armed" && aim2.dir === a[1]) {
+          handlers.setAim(null);
+          handlers.act(a);
+        } else handlers.setAim({ mode: "armed", dir: a[1] });
+        return;
+      }
+      handlers.setAim(null);
+      handlers.act(a);
+    };
+    board.addEventListener("pointerup", (ev) => end(ev, false));
+    board.addEventListener("pointercancel", (ev) => end(ev, true));
+    board.addEventListener("pointerleave", (ev) => {
+      if (!g && ev.pointerType === "mouse") handlers.hover(null);
+    });
+    board.addEventListener("click", (ev) => ev.stopPropagation());
+    let lastTouch = false;
+    document.addEventListener("pointerdown", (ev) => {
+      lastTouch = ev.pointerType !== "mouse";
+      handlers.pointer(ev.pointerType);
+    }, true);
+    document.addEventListener("click", () => {
+      if (handlers.helpOpen()) handlers.help(false);
+      else if (getState().status !== "playing") handlers.tapRestart(lastTouch);
+      else handlers.setAim(null);
+    });
+  }
+
+  // src/style.js
+  var CELL = 88;
+  var BOARD = 7 * CELL;
+  var PAD = 28;
+  var INK = { paper: "#F4EBDD", r: "#F0603F", c: "#2E9C9A", y: "#F6C445" };
+  var KEY = "#29361F";
+  var SCREEN = {
+    r: { period: 6, angle: 75 },
+    c: { period: 4.5, angle: 15 },
+    y: { period: 6, angle: 0 }
+  };
+  var REG = { r: [0, 0], c: [1.6, 1.1], y: [-1, 0.8] };
+  var SHADOW = [5, 7];
+  var SHADOW_TONE = 0.4;
+  var RAD = 3;
+  var HALO = 2.5;
+  var TONE = {
+    floorA: 0.05,
+    floorB: 0.15,
+    threat: 0.5,
+    threatPulse: 0.1,
+    pool: 0.3,
+    spent: 0.45,
+    sunk: 0.6,
+    ghost: 0.6
+  };
+  var WALL = { inset: 4, face: 18 };
+  var BOARD_FACE = 9;
+  var THREAT_CORNER = 19;
+  var RAY = { w: 0.34 * CELL, line: 5, period: 14 };
+  var WAVE = { amp: 4, len: 44, line: 3, rows: [22, 44, 66] };
+  var FONT = '"Noto Sans TC","Noto Sans CJK TC","PingFang TC","Microsoft JhengHei","Heiti TC","WenQuanYi Zen Hei",sans-serif';
+  var TYPE = { label: 15, msg: 17, small: 13, title: 40, help: 16 };
+  var clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+  var ramp = (t, a, b) => clamp01((t - a) / (b - a));
+  var steps = (v, n) => Math.round(v * n) / n;
+  var E = {
+    inQuad: (t) => t * t,
+    outQuad: (t) => 1 - (1 - t) * (1 - t),
+    outQuart: (t) => 1 - Math.pow(1 - t, 4),
+    inOutSine: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
+    outBack: (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2)
+  };
+  var TIME = {
+    walk: 0.11,
+    wait: 0.06,
+    dashAnt: 0.035,
+    dashSlide: 0.085,
+    dashSettle: 0.09,
+    killSplit: 0.24,
+    stampDelay: 0.08,
+    stampDrop: 0.06,
+    stampSettle: 0.1,
+    enemy: 0.16,
+    enemyHit: 0.08,
+    fire: 0.14,
+    tideDelay: 0.08,
+    tide: 0.14,
+    intentPop: 0.06,
+    wipeHalf: 0.14,
+    hurtFlash: 0.09,
+    idlePose: 0.5
+    // 待機是兩個姿勢輪流，不是每幀動畫
+  };
+  var KICK = { kill: 6, hurt: 7, stamp: 2.5, decay: 22, freq: 60 };
+
+  // src/print.js
+  var main = null;
+  var canvas = null;
+  var S = 1;
+  var L = null;
+  var ox = 0;
+  var oy = 0;
+  var psize = 0;
+  var dyn = {};
+  var sta = {};
+  var cur = dyn;
+  var paperCv = null;
+  var speckCv = null;
+  function rng(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = s + 1831565813 >>> 0;
+      let t = Math.imul(s ^ s >>> 15, 1 | s);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  var SS = 4;
+  var patCache = {};
+  function pat(k, tone) {
+    const q = Math.max(1, Math.min(19, Math.round(tone * 20)));
+    const id = k + q;
+    if (patCache[id]) return patCache[id];
+    const sc2 = SCREEN[k];
+    const size = Math.round(sc2.period * SS);
+    const t = document.createElement("canvas");
+    t.width = t.height = size;
+    const x = t.getContext("2d");
+    x.fillStyle = INK[k];
+    const r = size * Math.sqrt(q / 20 / Math.PI);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        x.beginPath();
+        x.arc(size / 2 + dx * size, size / 2 + dy * size, r, 0, 7);
+        x.fill();
+      }
+    }
+    const p = main.createPattern(t, "repeat");
+    p.setTransform(new DOMMatrix().rotate(sc2.angle).scale(sc2.period / size));
+    return patCache[id] = p;
+  }
+  function tile(seed, n, draw) {
+    const t = document.createElement("canvas");
+    t.width = t.height = 512;
+    const x = t.getContext("2d");
+    const rnd = rng(seed);
+    for (let i = 0; i < n; i++) draw(x, rnd);
+    return t;
+  }
+  function mk(w, h) {
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    return { cv, ctx: cv.getContext("2d") };
+  }
+  function setup(cv) {
+    canvas = cv;
+    main = cv.getContext("2d");
+  }
+  function resize(layout, pixelScale) {
+    L = layout;
+    S = pixelScale;
+    canvas.width = Math.round(L.LW * S);
+    canvas.height = Math.round(L.LH * S);
+    psize = Math.ceil((BOARD + PAD * 2) * S);
+    ox = Math.round((L.BX - PAD) * S);
+    oy = Math.round((L.BY - PAD) * S);
+    for (const k of "rcy") {
+      dyn[k] = mk(psize, psize);
+      sta[k] = mk(psize, psize);
+      dyn[k].ctx.__base = sta[k].ctx.__base = [S, 0, 0, S, -ox, -oy];
+    }
+    const paper = mk(canvas.width, canvas.height);
+    paperCv = paper.cv;
+    const fibre = tile(7, 2600, (x, rnd) => {
+      const px = rnd() * 512, py = rnd() * 512, len = 1 + rnd() * 5, a = rnd() * Math.PI;
+      x.strokeStyle = rnd() < 0.6 ? "rgba(120,96,60,0.07)" : "rgba(255,255,255,0.22)";
+      x.lineWidth = 0.6 + rnd() * 0.5;
+      x.beginPath();
+      x.moveTo(px, py);
+      x.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+      x.stroke();
+    });
+    paper.ctx.setTransform(S, 0, 0, S, 0, 0);
+    paper.ctx.fillStyle = INK.paper;
+    paper.ctx.fillRect(0, 0, L.LW, L.LH);
+    paper.ctx.fillStyle = paper.ctx.createPattern(fibre, "repeat");
+    paper.ctx.fillRect(0, 0, L.LW, L.LH);
+    const speck = mk(psize, psize);
+    speckCv = speck.cv;
+    const dots = tile(31, 520, (x, rnd) => {
+      x.fillStyle = INK.paper;
+      x.beginPath();
+      x.arc(rnd() * 512, rnd() * 512, 0.35 + rnd() * rnd() * 1.1, 0, 7);
+      x.fill();
+    });
+    speck.ctx.setTransform(S, 0, 0, S, 0, 0);
+    speck.ctx.fillStyle = speck.ctx.createPattern(dots, "repeat");
+    speck.ctx.fillRect(0, 0, BOARD + PAD * 2, BOARD + PAD * 2);
+  }
+  function fillTone(c, k, tone, rule) {
+    if (tone <= 0.02) return;
+    if (tone >= 0.98) {
+      c.fillStyle = INK[k];
+      c.fill(rule || "nonzero");
+      return;
+    }
+    c.save();
+    c.setTransform(...c.__base);
+    c.fillStyle = pat(k, tone);
+    c.fill(rule || "nonzero");
+    c.restore();
+  }
+  var boardPen = {
+    each(keys, fn) {
+      for (const k of keys) fn(cur[k].ctx, k);
+    },
+    push(x, y, rot, sx, sy) {
+      this.each("rcy", (c) => {
+        c.save();
+        c.translate(x, y);
+        if (rot) c.rotate(rot);
+        if (sx !== void 0 && (sx !== 1 || sy !== void 0 && sy !== 1)) c.scale(sx, sy === void 0 ? sx : sy);
+      });
+    },
+    pop() {
+      this.each("rcy", (c) => c.restore());
+    },
+    shift(k, dx, dy) {
+      cur[k].ctx.translate(dx, dy);
+    },
+    // 只移動某一塊版（分版剝離用）
+    clip(path) {
+      this.each("rcy", (c) => {
+        c.beginPath();
+        path(c);
+        c.clip();
+      });
+    },
+    ink(path, keys, tone, rule) {
+      this.each(keys, (c, k) => {
+        c.beginPath();
+        path(c);
+        fillTone(c, k, tone === void 0 ? 1 : tone, rule);
+      });
+    },
+    knock(path, halo, keys) {
+      this.each(keys || "rcy", (c) => {
+        c.save();
+        c.globalCompositeOperation = "destination-out";
+        c.fillStyle = c.strokeStyle = "#000";
+        c.beginPath();
+        path(c);
+        c.fill();
+        if (halo) {
+          c.lineWidth = halo * 2;
+          c.lineJoin = "round";
+          c.stroke();
+        }
+        c.restore();
+      });
+    },
+    stroke(path, keys, width, clipOut) {
+      this.each(keys, (c, k) => {
+        c.save();
+        if (clipOut) {
+          c.beginPath();
+          c.rect(-1e4, -1e4, 2e4, 2e4);
+          clipOut(c);
+          c.clip("evenodd");
+        }
+        c.lineWidth = width;
+        c.lineJoin = "bevel";
+        c.lineCap = "butt";
+        c.strokeStyle = INK[k];
+        c.beginPath();
+        path(c);
+        c.stroke();
+        c.restore();
+      });
+    },
+    text(str, x, y, font2, keys, align) {
+      this.each(keys, (c, k) => {
+        c.font = font2;
+        c.textAlign = align || "left";
+        c.textBaseline = "alphabetic";
+        c.fillStyle = INK[k];
+        c.fillText(str, x, y);
+      });
+    },
+    halo: HALO
+  };
+  var hudStack = [];
+  function hudBase(k) {
+    return [S, 0, 0, S, REG[k][0] * S, REG[k][1] * S];
+  }
+  function hudEach(keys, fn) {
+    for (const k of keys) {
+      main.save();
+      main.globalCompositeOperation = "multiply";
+      main.__base = hudBase(k);
+      main.setTransform(...main.__base);
+      for (const t of hudStack) {
+        main.translate(t[0], t[1]);
+        if (t[2]) main.rotate(t[2]);
+        if (t[3] !== void 0) main.scale(t[3], t[4] === void 0 ? t[3] : t[4]);
+      }
+      fn(main, k);
+      main.restore();
+    }
+  }
+  var hudPen = {
+    each: hudEach,
+    push(x, y, rot, sx, sy) {
+      hudStack.push([x, y, rot, sx, sy]);
+    },
+    pop() {
+      hudStack.pop();
+    },
+    shift() {
+    },
+    clip() {
+    },
+    ink(path, keys, tone, rule) {
+      hudEach(keys, (c, k) => {
+        c.beginPath();
+        path(c);
+        fillTone(c, k, tone === void 0 ? 1 : tone, rule);
+      });
+    },
+    knock() {
+    },
+    stroke(path, keys, width, clipOut) {
+      hudEach(keys, (c, k) => {
+        if (clipOut) {
+          c.beginPath();
+          c.rect(-1e4, -1e4, 2e4, 2e4);
+          clipOut(c);
+          c.clip("evenodd");
+        }
+        c.lineWidth = width;
+        c.lineJoin = "bevel";
+        c.lineCap = "butt";
+        c.strokeStyle = INK[k];
+        c.beginPath();
+        path(c);
+        c.stroke();
+      });
+    },
+    text(str, x, y, font2, keys, align) {
+      hudEach(keys, (c, k) => {
+        c.font = font2;
+        c.textAlign = align || "left";
+        c.textBaseline = "alphabetic";
+        c.fillStyle = INK[k];
+        c.fillText(str, x, y);
+      });
+    },
+    halo: 0
+  };
+  function beginStatic() {
+    cur = sta;
+    for (const k of "rcy") {
+      const c = sta[k].ctx;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, psize, psize);
+      c.setTransform(...c.__base);
+    }
+  }
+  function endStatic() {
+    cur = dyn;
+  }
+  function beginFrame() {
+    cur = dyn;
+    boxes = [];
+    for (const k of "rcy") {
+      const c = dyn[k].ctx;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalCompositeOperation = "copy";
+      c.drawImage(sta[k].cv, 0, 0);
+      c.globalCompositeOperation = "source-over";
+      c.setTransform(...c.__base);
+    }
+    main.setTransform(1, 0, 0, 1, 0, 0);
+    main.globalCompositeOperation = "copy";
+    main.drawImage(paperCv, 0, 0);
+    main.globalCompositeOperation = "source-over";
+  }
+  function composeBoard(kick) {
+    main.setTransform(1, 0, 0, 1, 0, 0);
+    main.globalCompositeOperation = "multiply";
+    for (const k of "yrc") {
+      const dx = REG[k][0] + (kick ? kick[k][0] : 0);
+      const dy = REG[k][1] + (kick ? kick[k][1] : 0);
+      main.drawImage(dyn[k].cv, ox + Math.round(dx * S), oy + Math.round(dy * S));
+    }
+    main.globalCompositeOperation = "source-over";
+    main.drawImage(speckCv, ox, oy);
+    main.setTransform(S, 0, 0, S, 0, 0);
+  }
+  var boxes = [];
+  var textBoxes = () => boxes.map((b) => ({ txt: b.txt, x0: b.x0 * L.fit, y0: b.y0 * L.fit, x1: b.x1 * L.fit, y1: b.y1 * L.fit }));
+  function measure(txt, font2) {
+    main.font = font2;
+    return main.measureText(txt).width;
+  }
+  function noteText(txt, x, y, font2, align) {
+    const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font2)[1]);
+    const w = measure(txt, font2);
+    const x0 = align === "center" ? x - w / 2 : align === "right" ? x - w : x;
+    boxes.push({ txt, x0, y0: y - px * 0.86, x1: x0 + w, y1: y + px * 0.14 });
+  }
+  function label(txt, x, y, font2, align, color) {
+    main.setTransform(S, 0, 0, S, 0, 0);
+    main.globalCompositeOperation = "source-over";
+    main.font = font2;
+    main.textAlign = align || "left";
+    main.textBaseline = "alphabetic";
+    main.fillStyle = color;
+    main.fillText(txt, x, y);
+    noteText(txt, x, y, font2, align);
+  }
+  function wipe(w, E2) {
+    if (w <= 0) return;
+    main.setTransform(S, 0, 0, S, 0, 0);
+    main.save();
+    main.beginPath();
+    main.rect(L.BX - PAD, L.BY - PAD, BOARD + PAD * 2, BOARD + PAD * 2 + 10);
+    main.clip();
+    const g = 44;
+    main.fillStyle = INK.paper;
+    main.beginPath();
+    for (let j = -1; j * g < BOARD + PAD * 2 + g; j++) {
+      for (let i = -1; i * g < BOARD + PAD * 2 + g; i++) {
+        const x = L.BX - PAD + i * g + (j % 2 ? g / 2 : 0);
+        const y = L.BY - PAD + j * g;
+        const local = clamp(w * 1.7 - (i + j) * g / (2 * (BOARD + PAD * 2)) * 0.7);
+        const r = E2(local) * g * 0.78;
+        if (r > 0.3) {
+          main.moveTo(x + r, y);
+          main.arc(x, y, r, 0, 7);
+        }
+      }
+    }
+    main.fill();
+    main.restore();
+  }
+  var clamp = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+
+  // src/render.js
+  var u = CELL;
+  var TAU = Math.PI * 2;
+  var font = (px) => `700 ${Math.round(px * 10) / 10}px ${FONT}`;
+  var ty = (k) => TYPE[k] * L2.ts;
+  var L2 = null;
+  var layoutVersion = 0;
+  var tsOf = (fit) => Math.min(1.7, Math.max(1, 0.8 / fit));
+  function layoutFor(vw, vh, o) {
+    const ins = o && o.insets || { t: 0, r: 0, b: 0, l: 0 };
+    const touch = !!(o && o.touch);
+    const sw = Math.max(160, vw - ins.l - ins.r), sh = Math.max(160, vh - ins.t - ins.b);
+    const mode = sw / sh >= 1.2 ? sh < 520 ? "low" : "wide" : "tall";
+    const l = { mode, wide: mode === "wide", touch, ts: 1, btn: {} };
+    const done = (fit) => {
+      l.fit = fit;
+      l.LW = vw / fit;
+      l.LH = vh / fit;
+      l.ox = ins.l / fit;
+      l.oy = ins.t / fit;
+      l.SW = sw / fit;
+      l.SH = sh / fit;
+      l.BX = Math.round(l.ox + (l.SW - BOARD) / 2);
+      l.cx = l.BX + BOARD / 2;
+    };
+    if (mode === "wide") {
+      done(Math.min(sw / 1280, sh / 800));
+      l.BY = Math.round(l.oy + (l.SH - BOARD) / 2);
+      const lx = l.BX - 276, rx = l.BX + BOARD + 276;
+      l.floor = { x: lx, y: l.BY - 8, h: 92, label: l.BY - 26 };
+      l.turn = { xr: rx, y: l.BY - 8, h: 60, label: l.BY - 26 };
+      l.tide = { x: lx, y: l.BY + 262 };
+      l.help = { xr: rx, y: l.BY + 262 };
+      l.hp = { x: lx, y: l.BY + 584 };
+      l.en = { xr: rx, y: l.BY + 584 };
+      l.ctl = { x: l.cx, y: l.BY - 34, px: TYPE.small };
+      l.msg = { x: l.cx, y: l.BY + BOARD + 54 };
+      l.seed = { x: l.cx, y: l.BY + BOARD + 80 };
+      if (touch) {
+        l.btn.wait = { x: lx, y: l.BY + 396, w: 236, h: 96 };
+        l.btn.restart = { x: rx - 236, y: l.BY + 396, w: 236, h: 96 };
+      }
+    } else if (mode === "tall") {
+      let fit = sw / (BOARD + PAD * 2), T = 1, btnH = 96;
+      for (let i = 0; i < 4; i++) {
+        T = tsOf(fit);
+        btnH = Math.max(96, 48 / fit);
+        const need2 = 864 + 112 * T + btnH;
+        if (need2 * fit > sh) fit = sh / need2;
+      }
+      done(fit);
+      l.ts = T;
+      const topH = 185 + 46 * T, need = 864 + 112 * T + btnH;
+      const y0 = l.oy + Math.max(0, (l.SH - need) * 0.4);
+      const A = y0 + 24 * T, lx = l.BX, rx = l.BX + BOARD;
+      l.BY = Math.round(y0 + topH);
+      l.floor = { x: lx, label: A, y: A + 16, h: 72 };
+      l.turn = { xr: rx, label: A, y: A + 16, h: 48 };
+      l.tide = { x: lx + 236, y: A };
+      l.hp = { x: lx, y: A + 102 + 22 * T };
+      l.en = { xr: rx, y: A + 102 + 22 * T };
+      l.msg = { x: l.cx, y: l.BY + BOARD + 21 + 17 * T, lh: 23 * T, maxW: BOARD, lines: 2 };
+      l.ctl = { x: l.cx, y: l.msg.y + 23 * T + 10 + 15 * T, px: TYPE.label * T };
+      l.seed = { x: l.cx, y: l.ctl.y + 8 + 11 * T };
+      const by = l.oy + l.SH - 10 - btnH, gap = 16, bw = (BOARD - gap * 2) / 3;
+      l.btn.wait = { x: lx, y: by, w: bw, h: btnH };
+      l.btn.restart = { x: lx + bw + gap, y: by, w: bw, h: btnH };
+      l.btn.help = { x: lx + (bw + gap) * 2, y: by, w: bw, h: btnH };
+    } else {
+      const fit = Math.min(sh / (BOARD + PAD * 2), sw / (BOARD + 600));
+      done(fit);
+      const T = l.ts = tsOf(fit);
+      l.BY = Math.round(l.oy + (l.SH - BOARD - BOARD_FACE) / 2);
+      const top = l.BY, L0 = l.ox + 24, L1 = l.BX - PAD - 4, R0 = l.BX + BOARD + PAD + 4, R1 = l.ox + l.SW - 24;
+      l.floor = { x: L0, label: top + 20 * T, y: top + 20 * T + 12, h: 64 };
+      l.turn = { xr: L1, label: top + 20 * T, y: top + 20 * T + 12, h: 44 };
+      l.tide = { x: L0, y: top + 40 * T + 92 };
+      l.msg = { x: L0, y: top + 57 * T + 170, lh: 22 * T, maxW: L1 - L0, lines: 5, align: "left" };
+      l.ctl = { x: L0, y: top + BOARD - 4 - 40 * T, lh: 20 * T, maxW: L1 - L0, lines: 3, align: "left", px: TYPE.label * T };
+      l.hp = { x: R0, y: top + 20 * T };
+      l.en = { x: R0, y: top + 40 * T + 73 };
+      const bh = Math.max(88, 48 / fit), bw = Math.min(R1 - R0, 320), by = top + 40 * T + 152;
+      l.btn.wait = { x: R0, y: by, w: bw, h: bh };
+      l.btn.restart = { x: R0, y: by + bh + 10, w: bw, h: bh };
+      l.btn.help = { x: R0, y: by + (bh + 10) * 2, w: bw, h: bh };
+      l.seed = { x: R0, y: top + BOARD + 2, align: "left" };
+    }
+    return l;
+  }
+  function setLayout(l, pixelScale) {
+    L2 = l;
+    layoutVersion++;
+    resize(l, pixelScale);
+    staticKey = "";
+  }
+  var X = (i) => L2.BX + (i + 0.5) * CELL;
+  var Y = (j) => L2.BY + (j + 0.5) * CELL;
+  var poly = (pts) => (c) => {
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+    c.closePath();
+  };
+  var rect = (x, y, w, h) => (c) => c.rect(x, y, w, h);
+  var circ = (x, y, r) => (c) => {
+    c.moveTo(x + r, y);
+    c.arc(x, y, r, 0, TAU);
+  };
+  var rrect = (x, y, w, h, r) => (c) => {
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.arcTo(x + w, y, x + w, y + r, r);
+    c.lineTo(x + w, y + h - r);
+    c.arcTo(x + w, y + h, x + w - r, y + h, r);
+    c.lineTo(x + r, y + h);
+    c.arcTo(x, y + h, x, y + h - r, r);
+    c.lineTo(x, y + r);
+    c.arcTo(x, y, x + r, y, r);
+    c.closePath();
+  };
+  var both = (...ps) => (c) => {
+    for (const p of ps) p(c);
+  };
+  var sc = (pts, k) => pts.map((p) => [p[0] * u * k, p[1] * u * k]);
+  var rhombus = (k) => poly(sc([[0, -0.38], [0.25, 0], [0, 0.38], [-0.25, 0]], k));
+  var LANTERN = {
+    sil: (k) => rhombus(k),
+    paint(P, k, o) {
+      if (o.hurt) {
+        P.ink(rhombus(k), "r");
+        return;
+      }
+      P.ink(both(rhombus(k), rhombus(k * o.core)), "rc", 1, "evenodd");
+      P.ink(rhombus(k * o.core), "y");
+    }
+  };
+  var jaws = (k, open) => {
+    const f = 0.19 + 0.07 * open;
+    return poly(sc([[0.37, -f], [0.12, -0.33], [-0.2, -0.28], [-0.34, 0], [-0.2, 0.28], [0.12, 0.33], [0.37, f], [0.08, 0.1], [-0.07, 0], [0.08, -0.1]], k));
+  };
+  var eyes = (k, x, y, r) => both(circ(x * u * k, -y * u * k, r * u * k), circ(x * u * k, y * u * k, r * u * k));
+  var CHASER = {
+    sil: (k, o) => jaws(k, o.open || 0),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(jaws(k, o.open || 0), o.marked || o.solid ? "rc" : "r", t);
+      if (o.marked) {
+        P.knock(eyes(k, -0.1, 0.17, 0.055));
+        P.ink(eyes(k, -0.1, 0.17, 0.055), "y");
+      } else {
+        P.ink(eyes(k, -0.1, 0.17, 0.055), "c", t);
+        P.ink(poly(sc([[-0.34, 0], [-0.2, -0.28], [-0.165, -0.275], [-0.265, 0], [-0.165, 0.275], [-0.2, 0.28]], k)), "c", t);
+      }
+    }
+  };
+  var shieldBody = (k) => {
+    const a = 0.23, ch = 0.08, x0 = -0.07;
+    return poly(sc([[x0 - a + ch, -a], [x0 + a - ch, -a], [x0 + a, -a + ch], [x0 + a, a - ch], [x0 + a - ch, a], [x0 - a + ch, a], [x0 - a, a - ch], [x0 - a, -a + ch]], k));
+  };
+  var shieldSlab = (k) => rrect(0.26 * u * k, -0.4 * u * k, 0.15 * u * k, 0.8 * u * k, RAD);
+  var SHIELD = {
+    sil: (k) => both(shieldBody(k), shieldSlab(k)),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(shieldBody(k), o.marked || o.solid ? "rc" : "r", t);
+      if (o.marked) {
+        P.knock(eyes(k, 0.02, 0.1, 0.05));
+        P.ink(eyes(k, 0.02, 0.1, 0.05), "y");
+      } else P.ink(eyes(k, 0.02, 0.1, 0.05), "c", t);
+      P.ink(shieldSlab(k), "rc", t);
+      P.knock(rect(0.315 * u * k, -0.28 * u * k, 0.04 * u * k, 0.56 * u * k));
+    }
+  };
+  var gunWheels = (k) => both(rrect(-0.28 * u * k, -0.37 * u * k, 0.34 * u * k, 0.12 * u * k, RAD), rrect(-0.28 * u * k, 0.25 * u * k, 0.34 * u * k, 0.12 * u * k, RAD));
+  var gunCarriage = (k) => both(rect(-0.17 * u * k, -0.27 * u * k, 0.14 * u * k, 0.54 * u * k), circ(-0.12 * u * k, 0, 0.17 * u * k));
+  var gunBarrel = (k, rc) => rect((-0.1 - rc) * u * k, -0.1 * u * k, 0.5 * u * k, 0.2 * u * k);
+  var gunMuzzle = (k, rc) => rrect((0.31 - rc) * u * k, -0.15 * u * k, 0.14 * u * k, 0.3 * u * k, RAD);
+  var gunBand = (k, rc) => rect((0.08 - rc) * u * k, -0.1 * u * k, 0.06 * u * k, 0.2 * u * k);
+  var GUNNER = {
+    sil: (k, o) => both(gunWheels(k), gunCarriage(k), gunBarrel(k, o.recoil || 0), gunMuzzle(k, o.recoil || 0)),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone, rc = o.recoil || 0, dark = o.marked || o.solid;
+      P.ink(both(gunCarriage(k), gunBarrel(k, rc)), dark ? "rc" : "r", t);
+      P.ink(gunWheels(k), "rc", t);
+      if (o.marked) {
+        P.knock(gunMuzzle(k, rc));
+        P.ink(gunMuzzle(k, rc), "y");
+      } else {
+        P.ink(gunMuzzle(k, rc), "rc", t);
+        P.ink(gunBand(k, rc), "c", t);
+      }
+    }
+  };
+  var shardQuad = (k) => poly(sc([[-0.12, -0.02], [0.02, -0.17], [0.15, 0.03], [-0.01, 0.16]], k));
+  var shardFacet = (k) => poly(sc([[0.02, -0.17], [0.15, 0.03], [-0.01, 0.16], [0, 0]], k));
+  var SHARD = {
+    sil: (k) => shardQuad(k),
+    paint(P, k) {
+      P.ink(shardQuad(k), "y");
+      P.ink(shardFacet(k), "rc");
+    }
+  };
+  var DEF = { C: CHASER, S: SHIELD, T: GUNNER };
+  function body(P, def, x, y, rot, k, o) {
+    P.push(x, y, rot, o.sx, o.sy);
+    P.knock(def.sil(k, o), P.halo);
+    def.paint(P, k, o);
+    P.pop();
+  }
+  function shadow(P, def, x, y, rot, k, o) {
+    P.push(x + SHADOW[0] * k, y + SHADOW[1] * k, rot, o.sx, o.sy);
+    P.ink(def.sil(k, o), "c", SHADOW_TONE);
+    P.pop();
+  }
+  var DIG = {
+    "0": (c) => {
+      c.arc(0.5, 0.5, 0.375, Math.PI, TAU);
+      c.lineTo(0.875, 1.2);
+      c.arc(0.5, 1.2, 0.375, 0, Math.PI);
+      c.closePath();
+    },
+    "1": (c) => {
+      c.moveTo(0.2, 0.52);
+      c.lineTo(0.58, 0.125);
+      c.lineTo(0.58, 1.575);
+    },
+    "2": (c) => {
+      c.arc(0.5, 0.5, 0.375, Math.PI, 2.22 * Math.PI);
+      c.lineTo(0.125, 1.575);
+      c.lineTo(0.875, 1.575);
+    },
+    "3": (c) => {
+      c.moveTo(0.125, 0.125);
+      c.lineTo(0.875, 0.125);
+      c.lineTo(0.48, 0.785);
+      c.arc(0.48, 1.18, 0.395, -0.5 * Math.PI, 0.8 * Math.PI);
+    },
+    "4": (c) => {
+      c.moveTo(0.68, 1.575);
+      c.lineTo(0.68, 0.125);
+      c.lineTo(0.125, 1.12);
+      c.lineTo(0.875, 1.12);
+    },
+    "5": (c) => {
+      c.moveTo(0.82, 0.125);
+      c.lineTo(0.22, 0.125);
+      c.lineTo(0.2, 0.87);
+      c.arc(0.47, 1.17, 0.405, -0.73 * Math.PI, 0.8 * Math.PI);
+    },
+    "6": (c) => {
+      c.moveTo(0.74, 0.125);
+      c.lineTo(0.2, 0.98);
+      c.moveTo(0.875, 1.2);
+      c.arc(0.5, 1.2, 0.375, 0, TAU);
+    },
+    "7": (c) => {
+      c.moveTo(0.125, 0.125);
+      c.lineTo(0.875, 0.125);
+      c.lineTo(0.38, 1.575);
+    },
+    "8": (c) => {
+      c.moveTo(0.83, 0.47);
+      c.arc(0.5, 0.47, 0.33, 0, TAU);
+      c.moveTo(0.875, 1.2);
+      c.arc(0.5, 1.2, 0.375, 0, TAU);
+    },
+    "9": (c) => {
+      c.moveTo(0.26, 1.575);
+      c.lineTo(0.8, 0.72);
+      c.moveTo(0.875, 0.5);
+      c.arc(0.5, 0.5, 0.375, 0, TAU);
+    },
+    "/": (c) => {
+      c.moveTo(0.82, 0.1);
+      c.lineTo(0.18, 1.6);
+    },
+    "?": (c) => {
+      c.arc(0.5, 0.5, 0.375, Math.PI, 2.3 * Math.PI);
+      c.lineTo(0.5, 1.02);
+      c.lineTo(0.5, 1.18);
+      c.moveTo(0.5, 1.36);
+      c.lineTo(0.5, 1.6);
+    }
+  };
+  var BRIDGE = { "0": [0.1, 1.6], "6": [0.8, 1.6], "8": [0.1, 1.6], "9": [0.1, 0.9] };
+  var DIG_H = 1.7;
+  var DIG_ADV = 1.24;
+  var numWidth = (str, h) => (str.length * DIG_ADV - 0.24) * h / DIG_H;
+  function num(P, str, x, y, h, keys) {
+    const s = h / DIG_H;
+    for (const ch of str) {
+      const b = BRIDGE[ch];
+      P.push(x, y, 0, s, s);
+      P.stroke(DIG[ch], keys, 0.25, b ? rect(0.455, b[0], 0.09, b[1] - b[0]) : null);
+      P.pop();
+      x += DIG_ADV * s;
+    }
+  }
+  var staticKey = "";
+  function cellsPath(test) {
+    return (c) => {
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (test(i, j)) c.rect(L2.BX + i * CELL, L2.BY + j * CELL, CELL, CELL);
+    };
+  }
+  function waves(P, test, keys, phase) {
+    P.each(keys, (c, k) => {
+      c.save();
+      c.beginPath();
+      cellsPath(test)(c);
+      c.clip();
+      c.strokeStyle = INK[k];
+      c.lineWidth = WAVE.line;
+      c.lineJoin = "round";
+      c.beginPath();
+      for (let j = 0; j < H; j++) {
+        for (const dy of WAVE.rows) {
+          const y0 = L2.BY + j * CELL + dy;
+          for (let x = 0; x <= BOARD; x += 4) {
+            const yy = y0 + WAVE.amp * Math.sin((x + j % 2 * 11) / WAVE.len * TAU + phase);
+            if (x === 0) c.moveTo(L2.BX + x, yy);
+            else c.lineTo(L2.BX + x, yy);
+          }
+        }
+      }
+      c.stroke();
+      c.restore();
+    });
+  }
+  function wallAt(P, i, j, pass) {
+    const x = L2.BX + i * CELL + WALL.inset, y = L2.BY + j * CELL + WALL.inset, s = CELL - WALL.inset * 2, f = WALL.face;
+    if (pass === "shadow") {
+      P.ink(rrect(x + SHADOW[0], y + SHADOW[1], s, s, RAD), "c", SHADOW_TONE);
+      return;
+    }
+    P.knock(rrect(x, y, s, s, RAD), P.halo);
+    P.ink(rrect(x, y, s, s, RAD), "c");
+    P.ink(rrect(x, y + s - f, s, f, RAD), "r");
+    const th = s - f, m = y + Math.round(th / 2) - 1;
+    P.knock(both(rect(x, m, s, 2.5), rect(x + s * 0.5 - 1, y, 2.5, th / 2), rect(x + s * 0.25 - 1, m, 2.5, th / 2), rect(x + s * 0.75 - 1, m, 2.5, th / 2)));
+  }
+  function bakeStatic(st) {
+    const P = boardPen;
+    beginStatic();
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const tone = isDark(st, i, j) ? TONE.sunk : (i + j) % 2 ? TONE.floorA : TONE.floorB;
+        P.ink(rect(L2.BX + i * CELL, L2.BY + j * CELL, CELL, CELL), "c", tone);
+      }
+    }
+    if (st.dark > 0) waves(P, (i, j) => isDark(st, i, j), "rc", 0);
+    P.ink(rect(L2.BX, L2.BY + BOARD, BOARD, BOARD_FACE), "c");
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (st.walls[j * W + i]) wallAt(P, i, j, "shadow");
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (st.walls[j * W + i]) wallAt(P, i, j, "body");
+    endStatic();
+  }
+  var wallIds = /* @__PURE__ */ new WeakMap();
+  var wallSeq = 0;
+  function ensureStatic(st) {
+    if (!wallIds.has(st.walls)) wallIds.set(st.walls, ++wallSeq);
+    const key = `${layoutVersion}|${wallIds.get(st.walls)}|${st.dark}`;
+    if (key === staticKey) return;
+    staticKey = key;
+    bakeStatic(st);
+  }
+  function threatCell(P, t, pose2) {
+    const x = L2.BX + t.x * CELL, y = L2.BY + t.y * CELL, k = THREAT_CORNER;
+    if (t.kind === "hit") {
+      P.knock(rect(x, y, CELL, CELL), 0, "c");
+      P.ink(rect(x, y, CELL, CELL), "r", (TONE.threat + TONE.threatPulse * pose2) * t.tone);
+    }
+    if (t.tone < 0.5) return;
+    for (const [px, py, sx, sy] of [[x, y, 1, 1], [x + CELL, y, -1, 1], [x, y + CELL, 1, -1], [x + CELL, y + CELL, -1, -1]]) {
+      P.ink(poly([[px, py], [px + sx * k, py], [px, py + sy * k]]), "r");
+    }
+  }
+  function rayBand(P, ray, pose2) {
+    const first = ray.cells[0], last = ray.cells[ray.cells.length - 1];
+    if (!first) return;
+    const horiz = ray.dir === "L" || ray.dir === "R";
+    const x0 = Math.min(first[0], last[0]) * CELL + L2.BX, x1 = (Math.max(first[0], last[0]) + 1) * CELL + L2.BX;
+    const y0 = Math.min(first[1], last[1]) * CELL + L2.BY, y1 = (Math.max(first[1], last[1]) + 1) * CELL + L2.BY;
+    const bx = horiz ? x0 : (x0 + x1) / 2 - RAY.w / 2, by = horiz ? (y0 + y1) / 2 - RAY.w / 2 : y0;
+    const bw = horiz ? x1 - x0 : RAY.w, bh = horiz ? RAY.w : y1 - y0;
+    P.knock(rect(bx, by, bw, bh), 0, "rc");
+    if (ray.fire !== void 0) {
+      P.ink(rect(bx, by, bw, bh), "r", ray.fire);
+      return;
+    }
+    const sign = ray.dir === "R" || ray.dir === "D" ? 1 : -1;
+    const off = sign * pose2 * RAY.period * 0.5;
+    P.each("r", (c) => {
+      c.save();
+      c.beginPath();
+      c.rect(bx, by, bw, bh);
+      c.clip();
+      c.strokeStyle = INK.r;
+      c.lineWidth = RAY.line;
+      c.beginPath();
+      const span = bw + bh + RAY.w * 2;
+      for (let d = -span; d < span; d += RAY.period) {
+        if (horiz) {
+          c.moveTo(bx + d + off, by - 2);
+          c.lineTo(bx + d + off + bh + 4, by + bh + 2);
+        } else {
+          c.moveTo(bx - 2, by + d + off);
+          c.lineTo(bx + bw + 2, by + d + off + bw + 4);
+        }
+      }
+      c.stroke();
+      c.restore();
+    });
+    const cap = 7;
+    if (ray.dir === "D") P.ink(rect(bx, y1 - cap, bw, cap), "r");
+    if (ray.dir === "U") P.ink(rect(bx, y0, bw, cap), "r");
+    if (ray.dir === "R") P.ink(rect(x1 - cap, by, cap, bh), "r");
+    if (ray.dir === "L") P.ink(rect(x0, by, cap, bh), "r");
+  }
+  function dashPreview(P, pv, player, pose2) {
+    const [dx, dy] = DIRS[pv.dir];
+    const ang = Math.atan2(dy, dx);
+    const n = pv.cells.length;
+    if (!n) return;
+    const px = X(player.x), py = Y(player.y);
+    P.push(px, py, ang);
+    P.ink(rect(0.27 * u, -4, n * u - 0.27 * u - 0.24 * u, 8), "y");
+    for (let i = 1; i < n; i++) {
+      if (pv.occupied[i - 1]) continue;
+      P.ink(poly([[i * u - 8, -12], [i * u + 10, 0], [i * u - 8, 12]]), "rc");
+    }
+    if (pv.blocked) {
+      P.ink(rect(n * u + 0.5 * u - 4 - 3 * pose2, -0.36 * u, 7, 0.72 * u), "r");
+    }
+    P.pop();
+    const end = pv.cells[n - 1];
+    P.push(X(end[0]), Y(end[1]));
+    P.knock(rhombus(1), P.halo);
+    P.ink(both(rhombus(1), rhombus(0.64)), "rc", 1, "evenodd");
+    P.pop();
+  }
+  function drawBoard(v, ui) {
+    const P = boardPen;
+    const pose2 = v.pose || 0;
+    if (v.warnRing >= 0) waves(P, (i, j) => ring(i, j) === v.warnRing && !v.statics.walls[j * W + i], "r", pose2 * Math.PI);
+    if (v.flood) {
+      const p = steps(v.flood.p, 3);
+      P.ink(cellsPath((i, j) => ring(i, j) === v.flood.ring), "c", TONE.sunk * p);
+      waves(P, (i, j) => ring(i, j) === v.flood.ring, v.flood.p > 0.5 ? "rc" : "r", 0);
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (v.statics.walls[j * W + i] && ring(i, j) === v.flood.ring) {
+        wallAt(P, i, j, "shadow");
+        wallAt(P, i, j, "body");
+      }
+    }
+    const pl = v.player;
+    for (const t of v.threats) threatCell(P, t, pose2);
+    for (const r of v.rays) rayBand(P, r, pose2);
+    if (pl && !pl.fast) {
+      const r = (0.44 + 0.02 * pose2) * u;
+      P.knock(circ(X(pl.x), Y(pl.y), r));
+      P.ink(circ(X(pl.x), Y(pl.y), r), "y", TONE.pool);
+    }
+    if (v.preview && pl) dashPreview(P, v.preview, pl, pose2);
+    for (const g of v.ghosts) {
+      P.push(X(g.x), Y(g.y), g.ang, 1.3, 0.78);
+      P.ink(rhombus(1), "y", g.tone);
+      P.pop();
+    }
+    if (v.cut) {
+      const c = v.cut, x0 = X(c.x0), y0 = Y(c.y0), x1 = X(c.x1), y1 = Y(c.y1);
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      if (len > 6) {
+        P.push(x0, y0, Math.atan2(y1 - y0, x1 - x0));
+        P.ink(poly([[0, 0], [len * 0.25, -2.5], [len, -3.5], [len, 3.5], [len * 0.25, 2.5]]), "rc");
+        P.pop();
+      }
+    }
+    for (const s of v.shards) if (!s.falling) {
+      P.push(X(s.x) + SHADOW[0] * 0.6, Y(s.y) + SHADOW[1] * 0.6, s.rot);
+      P.ink(shardQuad(1.35), "c", SHADOW_TONE);
+      P.pop();
+    }
+    for (const e of v.enemies) shadow(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
+    if (pl) shadow(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    for (const s of v.shards) {
+      if (s.impact !== void 0) stampMark(P, s);
+      body(P, SHARD, X(s.x), Y(s.y), s.rot, 1.35 * (s.k || 1), {});
+    }
+    for (const e of v.enemies) body(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
+    for (const d of v.dying) dying(P, d);
+    if (pl) body(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    if (v.banner) banner(P, v, ui);
+    if (v.help) helpPage(P, ui);
+  }
+  function stampMark(P, s) {
+    const x = X(s.x), y = Y(s.y);
+    const fk = 1 - steps(s.impact, 4), h = 0.37 * u * fk;
+    if (h > 1) {
+      P.push(x, y, 0.11);
+      P.knock(rect(-h, -h, 2 * h, 2 * h));
+      P.ink(rect(-h, -h, 2 * h, 2 * h), "y", 0.35);
+      P.pop();
+    }
+    const rnd = rng(99 + s.x * 7 + s.y * 13);
+    for (let i = 0; i < 7; i++) {
+      const a = rnd() * TAU, r = (0.3 + rnd() * 0.16) * u, rr = 1.6 + rnd() * 2.6;
+      P.ink(circ(x + Math.cos(a) * r, y + Math.sin(a) * r, rr), "rc");
+    }
+  }
+  function dying(P, d) {
+    const eo = E.outQuart(d.e), tone = 1 - steps(E.inQuad(d.e), 5) * 0.96;
+    const horiz = d.axis === "h";
+    for (const side of [-1, 1]) {
+      P.push(0, 0);
+      P.shift("r", horiz ? -12 * eo * side : 0, horiz ? 0 : -12 * eo * side);
+      P.shift("c", horiz ? 14 * eo * side : 0, horiz ? 0 : 14 * eo * side);
+      P.push(X(d.x) + (horiz ? 3 * eo * side : side * (5 + 20 * eo)), Y(d.y) + (horiz ? side * (5 + 20 * eo) : 3 * eo * side), side * 0.14 * eo);
+      P.clip(horiz ? rect(-u, side < 0 ? -u : 0, 2 * u, u) : rect(side < 0 ? -u : 0, -u, u, 2 * u));
+      P.push(0, 0, d.ang);
+      DEF[d.type].paint(P, 1, { tone, solid: d.e < 0.25 });
+      P.pop();
+      P.pop();
+      P.pop();
+    }
+  }
+  var texts = [];
+  var say = (txt, x, y, px, align) => texts.push([txt, x, y, px, align || "left"]);
+  function bannerTop(v) {
+    return v.player && v.player.y >= 3.5 ? L2.BY : L2.BY + 5 * CELL;
+  }
+  function banner(P, v, ui) {
+    const top = bannerTop(v), h = 2 * CELL, won = v.banner.kind === "won", T = L2.ts;
+    P.knock(rect(L2.BX - PAD, top, BOARD + PAD * 2, h));
+    P.ink(rect(L2.BX, top, BOARD, 7), won ? "c" : "r");
+    P.ink(rect(L2.BX, top + h - 7, BOARD, 7), won ? "c" : "r");
+    const k = 1 + 0.35 * (1 - v.banner.p);
+    const tpx = Math.min(ty("title"), 52);
+    P.push(L2.BX + BOARD / 2, top + (T > 1 ? 70 : 76), 0, k, k);
+    P.text(won ? "\u901A\u95DC" : "\u5931\u6557", 0, 0, font(tpx), "rc", "center");
+    P.pop();
+    const y1 = T > 1 ? top + 82 + ty("msg") : top + 114;
+    say(v.banner.line, L2.BX + BOARD / 2, y1, ty("msg"), "center");
+    say(ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86" : "R \u6216\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86", L2.BX + BOARD / 2, T > 1 ? y1 + 10 + ty("label") : top + 144, ty("label"), "center");
+  }
+  var HELP_ROWS = [
+    ["P", "\u4F60\u3002\u8D70\u4E00\u683C\uFF0C\u6216\u885D\u523A\uFF1A\u4E00\u8DEF\u6ED1\u5230\u5E95\uFF0C\u8CAB\u7A7F\u6574\u689D\u7DDA"],
+    ["C", "\u8FFD\u5175\uFF1A\u4E0B\u4E00\u56DE\u5408\u54AC\u5411\u6731\u8272\u90A3\u4E00\u683C"],
+    ["T", "\u7832\u624B\uFF1A\u4E0B\u4E00\u56DE\u5408\u5C04\u7A7F\u6574\u689D\u659C\u7D0B\u5E36"],
+    ["S", "\u76FE\u5175\uFF1A\u6709\u76FE\u7684\u90A3\u4E00\u9762\u885D\u4E0D\u7A7F\uFF0C\u7E5E\u5230\u5074\u9762\u6216\u80CC\u9762"],
+    ["K", "\u788E\u7247\uFF1A\u8D70\u904E\u53BB\uFF0C\u80FD\u91CF +1"],
+    ["D", "\u6697\u6F6E\uFF1A\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u4E0B\u4E00\u56DE\u5408\u6C89\u6C92\uFF1B\u7AD9\u5728\u6C89\u6C92\u7684\u683C\u5B50\u6BCF\u56DE\u5408 \u22121"]
+  ];
+  var HELP_KEYS = [
+    ["\u65B9\u5411\u9375\uFF0FWASD", "\u8D70\u4E00\u683C"],
+    ["Shift\uFF0B\u65B9\u5411", "\u885D\u523A\uFF08\u80FD\u91CF \u22121\uFF09"],
+    ["\u7A7A\u767D\u9375", "\u7B49\u5F85\uFF1B\u80FD\u91CF 0 \u6642\u662F\u84C4\u5149 +1"],
+    ["\u6ED1\u9F20", "\u9EDE\u9130\u683C\u8D70\uFF0C\u9EDE\u9060\u683C\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
+    ["\u89F8\u63A7", "\u9EDE\u65C1\u908A\u8D70\uFF0C\u5F9E\u81EA\u5DF1\u5F80\u5916\u62D6\u66F3\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
+    ["R", "\u91CD\u4F86"]
+  ];
+  var HELP_TOUCH = [
+    ["\u9EDE\u65C1\u908A", "\u8D70\u4E00\u683C"],
+    ["\u9EDE\u81EA\u5DF1", "\u7B49\u5F85\uFF1B\u80FD\u91CF 0 \u6642\u662F\u84C4\u5149 +1"],
+    ["\u62D6\u66F3", "\u5F9E\u81EA\u5DF1\u5F80\u5916\u62D6\uFF0C\u653E\u958B\u885D\u523A\uFF08\u80FD\u91CF \u22121\uFF09\uFF1B\u62D6\u56DE\u53D6\u6D88"],
+    ["\u9EDE\u9060\u683C", "\u540C\u4E00\u76F4\u7DDA\uFF1A\u5148\u51FA\u73FE\u9810\u89BD\uFF0C\u518D\u9EDE\u4E00\u6B21\u624D\u885D\u523A"]
+  ];
+  function wrap(txt, px, maxW, maxLines) {
+    const f = font(px), fits = (t) => measure(t, f) <= maxW;
+    if (!maxW || fits(txt)) return [txt];
+    const lines = [];
+    let cur2 = "";
+    for (const seg of txt.split("\u3000")) {
+      const joined = cur2 ? cur2 + "\u3000" + seg : seg;
+      if (fits(joined)) {
+        cur2 = joined;
+        continue;
+      }
+      if (cur2) {
+        lines.push(cur2);
+        cur2 = "";
+      }
+      for (const ch of seg) {
+        if (cur2 && !fits(cur2 + ch) && !"\uFF0C\u3002\uFF1B\uFF1A\u3001\uFF09".includes(ch)) {
+          lines.push(cur2);
+          cur2 = "";
+        }
+        cur2 += ch;
+      }
+    }
+    if (cur2) lines.push(cur2);
+    if (maxLines && lines.length > maxLines) {
+      lines.length = maxLines;
+      lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + "\u2026";
+    }
+    return lines;
+  }
+  function helpPage(P, ui) {
+    const x0 = L2.BX, y0 = L2.BY, T = L2.ts;
+    P.knock(rect(x0 - PAD, y0 - PAD, BOARD + PAD * 2, BOARD + PAD * 2));
+    P.ink(rect(x0, y0, BOARD, 7), "c");
+    P.ink(rect(x0, y0 + BOARD - 7, BOARD, 7), "c");
+    const tpx = Math.min(ty("title"), 52), yb = y0 + 24 + tpx;
+    P.text("\u8AAA\u660E", x0 + 8, yb, font(tpx), "rc", "left");
+    const closeTxt = ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u95DC\u9589" : "H \u6216\u9EDE\u4E00\u4E0B\u3000\u95DC\u9589";
+    say(closeTxt, x0 + BOARD - 8, yb - 4, ty("label"), "right");
+    const subTxt = "\u6E05\u5149\u6575\u4EBA\u9032\u4E0B\u4E00\u5C64\uFF0C\u5171 5 \u5C64\u3002";
+    const subX = x0 + 8 + tpx * 2 + 32;
+    const subInline = subX + measure(subTxt, font(ty("help"))) + 20 <= x0 + BOARD - 8 - measure(closeTxt, font(ty("label")));
+    if (subInline) say(subTxt, subX, yb - 4, ty("help"));
+    const keys = ui.touch ? HELP_TOUCH : HELP_KEYS;
+    const top = yb + 20, avail = y0 + BOARD - 16 - top;
+    let sc2 = 1, plan = null;
+    for (; ; ) {
+      const hp = ty("help") * sc2, lp = ty("label") * sc2, lh = hp * 1.32, llh = lp * 1.45;
+      const kx = Math.max(...keys.map((k) => measure(k[0], font(lp)))) + 12;
+      const rows = HELP_ROWS.map(([kind, line]) => {
+        const ls = wrap(line, hp, BOARD - 92 - 8);
+        return { kind, ls, h: Math.max(44 * Math.min(1, sc2 * T), ls.length * lh) };
+      });
+      const ks = keys.map(([key, line]) => {
+        const ls = wrap(line, lp, BOARD - kx - 16 - 8);
+        return { key, ls, h: ls.length * llh };
+      });
+      const fixed = (subInline ? 0 : lh) + rows.reduce((n, r) => n + r.h, 0) + ks.reduce((n, k) => n + k.h + 3, 0);
+      const gap = (avail - fixed) / (rows.length + 1.5);
+      plan = { hp, lp, lh, llh, kx, rows, ks, gap: Math.min(14, gap) };
+      if (gap >= 3 || sc2 < 0.6) break;
+      sc2 *= 0.95;
+    }
+    let y = top;
+    if (!subInline) {
+      say(subTxt, x0 + 8, y + plan.hp, plan.hp);
+      y += plan.lh;
+    }
+    y += plan.gap * 0.5;
+    for (const r of plan.rows) {
+      const cx = x0 + 44, cy = y + r.h / 2, k = 0.56 * Math.min(1, r.h / 44);
+      if (r.kind === "P") body(P, LANTERN, cx, cy, 0, k, { core: 0.48 });
+      else if (r.kind === "K") body(P, SHARD, cx, cy, 0.25, 1.1, {});
+      else if (r.kind === "D") {
+        P.ink(rect(cx - 24, cy - 20, 48, 40), "c", TONE.sunk);
+        P.each("rc", (c, key) => {
+          c.save();
+          c.beginPath();
+          c.rect(cx - 24, cy - 20, 48, 40);
+          c.clip();
+          c.strokeStyle = INK[key];
+          c.lineWidth = WAVE.line;
+          c.beginPath();
+          for (const dy of [-10, 2, 14]) for (let x = -24; x <= 24; x += 4) {
+            const yy = cy + dy + WAVE.amp * Math.sin(x / WAVE.len * TAU);
+            if (x === -24) c.moveTo(cx + x, yy);
+            else c.lineTo(cx + x, yy);
+          }
+          c.stroke();
+          c.restore();
+        });
+      } else body(P, DEF[r.kind], cx, cy, 0, k, { open: 1 });
+      r.ls.forEach((ln, i) => say(ln, x0 + 92, cy - (r.ls.length - 1) * plan.lh / 2 + plan.hp * 0.36 + i * plan.lh, plan.hp));
+      y += r.h + plan.gap;
+    }
+    y += plan.gap * 0.5;
+    for (const kk of plan.ks) {
+      say(kk.key, x0 + 8 + plan.kx - 12, y + plan.lp, plan.lp, "right");
+      kk.ls.forEach((ln, i) => say(ln, x0 + 8 + plan.kx + 4, y + plan.lp + i * plan.llh, plan.lp));
+      y += kk.h + 3;
+    }
+  }
+  function restartIcon(cx, cy) {
+    const R = 17, r = 10, a0 = -0.35 * Math.PI, a1 = a0 + 1.5 * Math.PI, m = (R + r) / 2;
+    const px = cx + Math.cos(a1) * m, py = cy + Math.sin(a1) * m, tx = -Math.sin(a1), tyy = Math.cos(a1), nx = Math.cos(a1), ny = Math.sin(a1);
+    return (c) => {
+      c.moveTo(cx + Math.cos(a0) * R, cy + Math.sin(a0) * R);
+      c.arc(cx, cy, R, a0, a1);
+      c.arc(cx, cy, r, a1, a0, true);
+      c.closePath();
+      c.moveTo(px + nx * 11, py + ny * 11);
+      c.lineTo(px + tx * 15, py + tyy * 15);
+      c.lineTo(px - nx * 11, py - ny * 11);
+      c.closePath();
+    };
+  }
+  function drawBtn(P, r, kind, text, o) {
+    const px = ty("msg"), f = font(px);
+    P.ink(rect(r.x, r.y + r.h - 7, r.w, 7), o.pressed ? "rc" : o.alert ? "r" : "c");
+    const gw = 54 + measure(text, f), ix = r.x + Math.max(8, (r.w - gw) / 2) + 22, cy = r.y + (r.h - 7) / 2;
+    if (kind === "wait") {
+      if (o.charge) P.ink(circ(ix, cy, 25), "y", TONE.pool);
+      P.push(ix, cy);
+      LANTERN.paint(P, 0.58, { core: 0.48 });
+      P.pop();
+    } else if (kind === "restart") P.ink(restartIcon(ix, cy), "rc");
+    else num(P, "?", ix - 10, cy - 18, 36, "c");
+    label(text, ix + 32, cy + px * 0.36, f, "left", KEY);
+  }
+  function drawHud(v, ui) {
+    const P = hudPen, h = v.hud, lp = ty("label");
+    label("\u5C64", L2.floor.x, L2.floor.label, font(lp), "left", KEY);
+    num(P, String(h.floor), L2.floor.x, L2.floor.y, L2.floor.h, "rc");
+    num(P, "/" + FLOORS, L2.floor.x + numWidth(String(h.floor), L2.floor.h) + 12, L2.floor.y + L2.floor.h * 0.52, L2.floor.h * 0.48, "c");
+    const t = String(h.turn);
+    label("\u56DE\u5408", L2.turn.xr, L2.turn.label, font(lp), "right", KEY);
+    num(P, t, L2.turn.xr - numWidth(t, L2.turn.h), L2.turn.y, L2.turn.h, "rc");
+    label("\u751F\u547D", L2.hp.x, L2.hp.y, font(lp), "left", KEY);
+    for (let i = 0; i < MAX_HP; i++) {
+      const x = L2.hp.x + 15 + i * 44, y = L2.hp.y + 40;
+      P.push(x, y);
+      if (i < h.hp) LANTERN.paint(P, 0.62, { core: 0.48 });
+      else P.ink(rhombus(0.62), "c", TONE.spent);
+      P.pop();
+    }
+    const enLeft = L2.en.x !== void 0, enX = enLeft ? L2.en.x + 36 + (MAX_ENERGY - 1) * 44 : L2.en.xr;
+    label("\u80FD\u91CF", enLeft ? L2.en.x : L2.en.xr, L2.en.y, font(lp), enLeft ? "left" : "right", KEY);
+    for (let i = 0; i < MAX_ENERGY; i++) {
+      const x = enX - 18 - (MAX_ENERGY - 1 - i) * 44, y = L2.en.y + 40;
+      P.push(x, y, 0.25);
+      if (i < h.energy) SHARD.paint(P, 1.45);
+      else P.ink(shardQuad(1.45), "c", TONE.spent);
+      P.pop();
+    }
+    if (h.tide) {
+      label("\u6697\u6F6E", L2.tide.x, L2.tide.y, font(lp), "left", KEY);
+      const gx = L2.tide.x, gy = L2.tide.y + 14, sizes = [46, 32, 18];
+      for (let r = 0; r < 2; r++) {
+        const a = (46 - sizes[r]) / 2, b = (46 - sizes[r + 1]) / 2;
+        const frame2 = both(rect(gx + a, gy + a, sizes[r], sizes[r]), rect(gx + b, gy + b, sizes[r + 1], sizes[r + 1]));
+        if (r < h.dark) P.ink(frame2, "c", 1, "evenodd");
+        else if (r === h.dark && h.cd === 1) P.ink(frame2, "r", 1, "evenodd");
+        else P.ink(frame2, "c", 0.25, "evenodd");
+      }
+      P.ink(rect(gx + 14, gy + 14, 18, 18), "y", 0.5);
+      if (h.cd !== null) num(P, String(h.cd), gx + 60, gy + 3, 40, h.cd === 1 ? "r" : "rc");
+    }
+    if (L2.help) {
+      num(P, "?", L2.help.xr - 28, L2.help.y + 14, 40, "c");
+      label(ui.touch ? "\u8AAA\u660E" : "\u8AAA\u660E H", L2.help.xr - 40, L2.help.y + 42, font(lp), "right", KEY);
+    }
+    if (L2.btn.wait) drawBtn(P, L2.btn.wait, "wait", ui.charge ? "\u84C4\u5149" : "\u7B49\u5F85", { pressed: ui.pressed === "wait", charge: ui.charge });
+    if (L2.btn.restart) drawBtn(P, L2.btn.restart, "restart", ui.confirm ? "\u518D\u9EDE\u4E00\u6B21" : "\u91CD\u4F86", { pressed: ui.pressed === "restart", alert: ui.confirm });
+    if (L2.btn.help) drawBtn(P, L2.btn.help, "help", "\u8AAA\u660E", { pressed: ui.pressed === "help" });
+    const c = L2.ctl;
+    const ctlTxt = ui.touch ? "\u9EDE\u65C1\u908A\u8D70\u3000\u62D6\u66F3\u885D\u523A\u3000\u9EDE\u81EA\u5DF1\u7B49\u5F85" : "\u65B9\u5411\u9375 \u8D70\u3000Shift\uFF0B\u65B9\u5411 \u885D\u523A\u3000\u7A7A\u767D\u9375 \u7B49\u5F85";
+    wrap(ctlTxt, c.px, c.maxW, c.lines).forEach((ln, i) => label(ln, c.x, c.y + i * (c.lh || 0), font(c.px), c.align || "center", KEY));
+    const m = L2.msg;
+    if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
+    label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
+  }
+  var NO_UI = { touch: false, charge: false, confirm: false, pressed: null };
+  function render(v, ui) {
+    ui = ui || NO_UI;
+    texts = [];
+    ensureStatic(v.statics);
+    beginFrame();
+    drawHud(v, ui);
+    drawBoard(v, ui);
+    composeBoard(v.kick);
+    for (const [txt, x, y, px, align] of texts) label(txt, x, y, font(px), align, KEY);
+    if (v.wipe) wipe(v.wipe, E.inQuad);
+  }
+  var boardRect = () => ({ x: L2.BX, y: L2.BY, w: BOARD, h: BOARD });
+  var buttonRects = () => ({
+    wait: L2.btn.wait || null,
+    restart: L2.btn.restart || null,
+    help: L2.btn.help || { x: L2.help.xr - 96, y: L2.help.y - 16, w: 100, h: 64 }
+  });
+  var NAME = { C: "\u8FFD\u5175", T: "\u7832\u624B", S: "\u76FE\u5175", D: "\u6697\u6F6E" };
+  var HIT = { C: "\u88AB\u8FFD\u5175\u6253\u4E2D", T: "\u88AB\u7832\u624B\u5C04\u4E2D", S: "\u88AB\u76FE\u5175\u6253\u4E2D", D: "\u88AB\u6697\u6F6E\u541E\u6C92" };
+  function deathText(s) {
+    return `\u6B7B\u56E0\uFF1A\u7B2C ${s.death.turn} \u56DE\u5408\u5728\u7B2C ${s.death.floor} \u5C64${HIT[s.death.by]}`;
+  }
+  function statusText(s) {
+    return `\u5C64 ${s.floor}/${FLOORS}\u3000\u751F\u547D ${s.hp}\u3000\u80FD\u91CF ${s.energy}/${MAX_ENERGY}\u3000\u56DE\u5408 ${s.turn}\u3000\u6575\u4EBA ${s.enemies.length}`;
+  }
+  function tideText(s) {
+    if (s.t0 <= 0) return "";
+    const cd = tideCountdown(s);
+    if (cd === null) return "\u6697\u6F6E\uFF1A\u53EA\u5269\u4E2D\u592E 3\xD73";
+    if (cd === 1) return "\u6697\u6F6E\uFF1A\u9019\u4E00\u56DE\u5408\u7D50\u675F\u6642\uFF0C\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u8B8A\u6697";
+    return `\u6697\u6F6E\uFF1A\u518D ${cd} \u56DE\u5408\uFF0C${s.dark === 0 ? "\u6700\u5916\u5708" : "\u7B2C\u4E8C\u5708"}\u8B8A\u6697`;
+  }
+  function turnText(s) {
+    if (s.status === "lost") return deathText(s);
+    if (s.log.length === 0) return "";
+    const ev = s.log[s.log.length - 1].events;
+    const parts = [];
+    const kills = ev.filter((e) => e.type === "kill");
+    if (kills.length) parts.push(`\u64CA\u6BBA ${kills.map((k) => NAME[k.enemy]).join("\u3001")}`);
+    const shards = ev.filter((e) => e.type === "shard").length;
+    if (shards) parts.push(`\u788E\u7247 +${shards}`);
+    for (const e of ev) {
+      if (e.type === "charge") parts.push("\u84C4\u5149 +1");
+      if (e.type === "recycle") parts.push(`\u56DE\u6536\u788E\u7247 +${e.gained}`);
+      if (e.type === "tide") parts.push("\u6697\u6F6E\u5F80\u5167\u4E00\u5708");
+      if (e.type === "hurt") parts.push(e.by === "D" ? "\u7AD9\u5728\u6697\u6F6E\u88E1\uFF0C\u751F\u547D \u22121" : `${HIT[e.by]}\uFF0C\u751F\u547D \u22121`);
+      if (e.type === "floor") parts.push(`\u7B2C ${e.floor} \u5C64`);
+      if (e.type === "win") parts.push("\u901A\u95DC");
+    }
+    return parts.join("\u3000");
+  }
+
+  // src/anim.js
+  var angOf = (d) => Math.atan2(d[1], d[0]);
+  var dirTo = (x0, y0, x1, y1) => Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? [Math.sign(x1 - x0) || 1, 0] : [0, Math.sign(y1 - y0) || 1];
+  function enemyAng(s, e) {
+    if (e.type === "S") return angOf(DIRS[e.face || "R"]);
+    if (e.intent && e.intent.k === "fire") return angOf(DIRS[e.intent.dir]);
+    if (e.type === "C" && e.intent && e.intent.k === "move") return angOf([e.intent.x - e.x, e.intent.y - e.y]);
+    return angOf(dirTo(e.x, e.y, s.px, s.py));
+  }
+  function threatsOf(s, tone) {
+    const out = [];
+    for (const e of s.enemies) {
+      if (!e.intent || e.intent.k !== "move") continue;
+      const kind = e.type === "T" ? "move" : "hit";
+      const same = out.find((t) => t.x === e.intent.x && t.y === e.intent.y);
+      if (same) {
+        if (kind === "hit") same.kind = "hit";
+      } else out.push({ x: e.intent.x, y: e.intent.y, kind, tone });
+    }
+    return out;
+  }
+  var raysOf = (s) => s.enemies.filter((e) => e.intent && e.intent.k === "fire").map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
+  var hudOf = (s) => ({ floor: s.floor, turn: s.turn, hp: s.hp, energy: s.energy, cd: tideCountdown(s), dark: s.dark, tide: s.t0 > 0, seed: s.seed });
+  var bannerOf = (s, p) => s.status === "playing" ? null : { kind: s.status, p, line: s.status === "won" ? `\u5171 ${s.turn} \u56DE\u5408\uFF0C\u6E05\u5B8C 5 \u5C64` : deathText(s) };
+  function previewOf(s, dir) {
+    const path = dashPath(s, dir);
+    return {
+      dir,
+      cells: path.cells,
+      blocked: !!path.blocked,
+      occupied: path.cells.map((c) => !!enemyAt(s, c[0], c[1])),
+      kills: path.kills.map((e) => e.id)
+    };
+  }
+  function idleView(s, o) {
+    const pose2 = o.pose || 0;
+    const preview = o.previewDir && s.status === "playing" ? previewOf(s, o.previewDir) : null;
+    return {
+      statics: s,
+      pose: pose2,
+      warnRing: tideCountdown(s) === 1 && s.status === "playing" ? s.dark : -1,
+      flood: null,
+      threats: s.status === "playing" ? threatsOf(s, 1) : [],
+      rays: s.status === "playing" ? raysOf(s) : [],
+      player: { x: s.px, y: s.py, sx: 1, sy: 1 + 0.03 * pose2, core: 0.45 + 0.08 * pose2 },
+      enemies: s.enemies.map((e) => ({ type: e.type, x: e.x, y: e.y, ang: enemyAng(s, e), open: pose2, marked: !!preview && preview.kills.includes(e.id) })),
+      dying: [],
+      ghosts: [],
+      cut: null,
+      shards: s.shards.map((c) => ({ x: c.x, y: c.y, rot: 0.25 })),
+      preview,
+      kick: null,
+      hud: hudOf(s),
+      banner: bannerOf(s, 1),
+      help: !!o.help,
+      message: o.message,
+      wipe: 0
+    };
+  }
+  function turnAnim(a, b, action) {
+    const ev = b.log[b.log.length - 1].events;
+    const dash = action[0] === "S";
+    const walk = !dash && action !== "W";
+    const d = dash ? DIRS[action[1]] : walk ? DIRS[action] : [0, 0];
+    const cells = dash ? dashPath(a, action[1]).cells : [];
+    const n = cells.length;
+    const kills = ev.filter((e) => e.type === "kill");
+    const floorEv = ev.find((e) => e.type === "floor");
+    const won = ev.some((e) => e.type === "win");
+    const lost = b.status === "lost";
+    const tideEv = ev.find((e) => e.type === "tide");
+    const charge = ev.some((e) => e.type === "charge");
+    const TE = dash ? TIME.dashAnt + TIME.dashSlide : walk ? TIME.walk : TIME.wait;
+    const passTime = (x, y) => {
+      if (!dash) return TE * 0.6;
+      const i = cells.findIndex((c) => c[0] === x && c[1] === y);
+      return TIME.dashAnt + TIME.dashSlide * ((i + 1) / n);
+    };
+    const killed = kills.map((k) => {
+      const e = a.enemies.find((q) => q.x === k.x && q.y === k.y);
+      return { e, t: passTime(k.x, k.y), ang: enemyAng(a, e) };
+    });
+    const picked = ev.filter((e) => e.type === "shard").map((e) => ({ x: e.x, y: e.y, t: passTime(e.x, e.y) }));
+    const enemyPhase = !floorEv && !won;
+    const tT = TE + TIME.tideDelay;
+    const hurts = ev.filter((e) => e.type === "hurt").map((e) => ({ by: e.by, t: e.by === "D" ? tideEv ? tT + TIME.tide * 0.7 : TE + TIME.enemy * 0.8 : TE + TIME.enemyHit }));
+    let endB = TE + TIME.enemy;
+    if (tideEv) endB = Math.max(endB, tT + TIME.tide);
+    const tPop = endB;
+    let dur;
+    if (floorEv) dur = TE + TIME.wipeHalf * 2;
+    else if (won) dur = TE + 0.24;
+    else dur = Math.max(endB + TIME.intentPop, ...killed.map((k) => k.t + TIME.killSplit)) + (lost ? 0.1 : 0);
+    const impulses = [];
+    for (const k of killed) impulses.push({ t: k.t, v: [d[0] * KICK.kill, d[1] * KICK.kill] });
+    for (const k of killed) impulses.push({ t: k.t + TIME.stampDelay + TIME.stampDrop, v: [0, KICK.stamp] });
+    for (const h of hurts) impulses.push({ t: h.t, v: h.by === "D" ? [0, KICK.hurt] : [KICK.hurt * 0.7, KICK.hurt * 0.7] });
+    const attackers = enemyPhase ? a.enemies.filter((e) => e.type !== "T" && e.intent.k === "move" && e.intent.x === b.px && e.intent.y === b.py && b.enemies.some((q) => q.id === e.id)) : [];
+    function view(t, o) {
+      if (floorEv && t >= TE + TIME.wipeHalf) {
+        const v = idleView(b, o);
+        v.wipe = 1 - ramp(t, TE + TIME.wipeHalf, dur);
+        return v;
+      }
+      const pl = { x: a.px, y: a.py, sx: 1, sy: 1, core: 0.48 };
+      let ghosts = [], cut = null;
+      if (walk) {
+        const p = E.outQuart(ramp(t, 0, TIME.walk));
+        pl.x = a.px + d[0] * p;
+        pl.y = a.py + d[1] * p;
+        const st = 0.16 * Math.sin(Math.PI * ramp(t, 0, TIME.walk));
+        pl.sx = 1 + (d[0] ? st : -st * 0.5);
+        pl.sy = 1 + (d[1] ? st : -st * 0.5);
+      } else if (dash) {
+        const along = (k, q) => {
+          pl.sx = d[0] ? k : q;
+          pl.sy = d[1] ? k : q;
+        };
+        let c;
+        if (t < TIME.dashAnt) {
+          const p = E.outQuad(ramp(t, 0, TIME.dashAnt));
+          c = -0.09 * p;
+          along(1 - 0.24 * p, 1 + 0.16 * p);
+          pl.core = 0.48 + 0.2 * p;
+        } else if (t < TE) {
+          c = n * ramp(t, TIME.dashAnt, TE);
+          along(1.7, 0.62);
+          pl.core = 0.62;
+          pl.fast = true;
+        } else {
+          c = n;
+          const s = 1 - E.outBack(ramp(t, TE, TE + TIME.dashSettle));
+          along(1 - 0.26 * s, 1 + 0.2 * s);
+        }
+        pl.x = a.px + d[0] * c;
+        pl.y = a.py + d[1] * c;
+        if (t >= TIME.dashAnt) {
+          const fade = 1 - steps(ramp(t, TE, TE + 0.2), 4);
+          for (let g = 0; g + 0.3 < c; g += 0.8) ghosts.push({ x: a.px + d[0] * g, y: a.py + d[1] * g, ang: d[1] ? Math.PI / 2 : 0, tone: (0.3 + 0.12 * g) * fade });
+          const heal = E.inOutSine(ramp(t, TE + 0.1, TE + 0.24)) * n;
+          const head = Math.max(0, c - 0.2);
+          if (head - heal > 0.1) cut = { x0: a.px + d[0] * heal, y0: a.py + d[1] * heal, x1: a.px + d[0] * head, y1: a.py + d[1] * head };
+        }
+      } else if (charge) {
+        pl.core = 0.48 + 0.3 * Math.sin(Math.PI * ramp(t, 0, TE + 0.08));
+      }
+      pl.hurt = hurts.some((h) => t >= h.t && t < h.t + TIME.hurtFlash);
+      const popped = enemyPhase && t >= tPop;
+      const enemies = [];
+      const dying2 = [];
+      for (const e of a.enemies) {
+        const k = killed.find((q) => q.e === e);
+        if (k) {
+          if (t < k.t) enemies.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, open: 0, marked: true });
+          else if (t < k.t + TIME.killSplit) dying2.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, e: (t - k.t) / TIME.killSplit, axis: d[0] ? "h" : "v" });
+          continue;
+        }
+        const nb = b.enemies.find((q) => q.id === e.id);
+        if (!nb || !enemyPhase || t < TE) {
+          enemies.push({ type: e.type, x: e.x, y: e.y, ang: enemyAng(a, e), open: 0 });
+          continue;
+        }
+        const p = E.outQuart(ramp(t, TE, TE + TIME.enemy * 0.85));
+        const view2 = { type: e.type, x: e.x + (nb.x - e.x) * p, y: e.y + (nb.y - e.y) * p, open: 0 };
+        view2.ang = popped ? enemyAng(b, nb) : e.type === "S" ? angOf(DIRS[nb.face || "R"]) : enemyAng(a, e);
+        if (attackers.includes(e)) {
+          const q = Math.sin(Math.PI * ramp(t, TE, TE + TIME.enemy)) * 0.42;
+          view2.x += (b.px - e.x) * q;
+          view2.y += (b.py - e.y) * q;
+          view2.open = 1;
+        }
+        if (e.intent.k === "fire" && !popped) view2.recoil = 0.08 * (1 - ramp(t, TE, TE + TIME.fire));
+        enemies.push(view2);
+      }
+      let threats = [], rays = [];
+      if (!enemyPhase || t < TE) {
+        threats = threatsOf(a, 1).filter((th) => !killed.some((k) => t >= k.t && k.e.intent.k === "move" && k.e.intent.x === th.x && k.e.intent.y === th.y && !a.enemies.some((q) => q !== k.e && !killed.some((z) => z.e === q) && q.intent.k === "move" && q.intent.x === th.x && q.intent.y === th.y)));
+        rays = a.enemies.filter((e) => e.intent.k === "fire" && !killed.some((k) => k.e === e && t >= k.t)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
+      } else if (!popped) {
+        const fp = ramp(t, TE, TE + TIME.fire);
+        const tone = fp < 0.45 ? 1 : 1 - steps(ramp(fp, 0.45, 1), 3);
+        rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone }));
+      } else if (b.status === "playing") {
+        const tone = 0.5 + 0.5 * steps(ramp(t, tPop, tPop + TIME.intentPop), 2);
+        threats = threatsOf(b, tone);
+        rays = raysOf(b);
+      }
+      const shards = a.shards.filter((c) => !picked.some((p) => p.x === c.x && p.y === c.y && t >= p.t)).map((c) => ({ x: c.x, y: c.y, rot: 0.25 }));
+      for (const k of killed) {
+        const s0 = k.t + TIME.stampDelay, s1 = s0 + TIME.stampDrop;
+        if (t < s0) continue;
+        if (t < s1) {
+          const q = E.inQuad(ramp(t, s0, s1));
+          shards.push({ x: k.e.x, y: k.e.y, rot: 0.25 - 0.35 * (1 - q), k: 1.45 - 0.45 * q, falling: true });
+        } else shards.push({ x: k.e.x, y: k.e.y, rot: 0.25, k: 1 - 0.14 * (1 - E.outBack(ramp(t, s1, s1 + TIME.stampSettle))), impact: ramp(t, s1 + 0.04, s1 + 0.2) });
+      }
+      let kx = 0, ky = 0;
+      for (const im of impulses) {
+        const k = t - im.t;
+        if (k < 0) continue;
+        const w = Math.exp(-KICK.decay * k) * Math.cos(KICK.freq * k);
+        kx += im.v[0] * w;
+        ky += im.v[1] * w;
+      }
+      const kick = kx || ky ? { c: [kx, ky], r: [-kx / 3, -ky / 3], y: [kx / 2, ky / 2] } : null;
+      const hud = hudOf(a);
+      hud.turn = b.turn;
+      hud.hp = a.hp - hurts.filter((h) => t >= h.t).length;
+      hud.energy = enemyPhase && t >= TE ? b.energy : Math.min(3, a.energy - (dash && t >= TIME.dashAnt ? 1 : 0) + picked.filter((p) => t >= p.t).length + (charge && t >= TE * 0.5 ? 1 : 0));
+      if (popped) {
+        hud.cd = tideCountdown(b);
+      }
+      const flood = tideEv && t >= tT ? { ring: b.dark - 1, p: ramp(t, tT, tT + TIME.tide) } : null;
+      return {
+        statics: a,
+        pose: 0,
+        warnRing: !flood && tideCountdown(a) === 1 ? a.dark : -1,
+        flood,
+        threats,
+        rays,
+        player: pl,
+        enemies,
+        dying: dying2,
+        ghosts,
+        cut,
+        shards,
+        preview: null,
+        kick,
+        hud,
+        banner: won ? bannerOf(b, ramp(t, TE + 0.08, TE + 0.2)) : lost && t >= dur - 0.1 ? bannerOf(b, ramp(t, dur - 0.1, dur)) : null,
+        help: false,
+        message: o.message,
+        wipe: floorEv ? ramp(t, TE, TE + TIME.wipeHalf) : 0
+      };
+    }
+    return { dur, view };
+  }
+
+  // src/main.js
+  var canvas2 = document.getElementById("view");
+  var boardEl = document.getElementById("board");
+  var helpBtn = document.getElementById("helpbtn");
+  var waitBtn = document.getElementById("waitbtn");
+  var restartBtn = document.getElementById("restartbtn");
+  var safeEl = document.getElementById("safe");
+  var statusEl = document.getElementById("status");
+  var messageEl = document.getElementById("message");
+  var tideEl = document.getElementById("tide");
+  setup(canvas2);
+  var params = new URLSearchParams(location.search);
+  var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var still = params.has("still");
+  var noMotion = () => still || motionQuery.matches;
+  var state;
+  var hoverCell = null;
+  var notice = "";
+  var helpOpen = false;
+  var pose = 0;
+  var anim = null;
+  var raf = 0;
+  var aim = null;
+  var pressed = null;
+  var confirmUntil = 0;
+  var endedAt = -1e9;
+  var touchMode = params.has("touch") || window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0 && !window.matchMedia("(hover: hover)").matches;
+  var RESTART_GUARD_MS = 450;
+  var CONFIRM_MS = 2500;
+  var seen = { dash: false, charge: false };
+  try {
+    seen = Object.assign(seen, JSON.parse(localStorage.getItem("zheguang.seen") || "{}"));
+  } catch (e) {
+  }
+  function markSeen(key) {
+    if (seen[key]) return;
+    seen[key] = true;
+    try {
+      localStorage.setItem("zheguang.seen", JSON.stringify(seen));
+    } catch (e) {
+    }
+  }
+  function freshSeed() {
+    return (Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0;
+  }
+  function previewDir() {
+    if (state.status !== "playing" || helpOpen) return null;
+    if (aim) return aim.dir && isLegal(state, "S" + aim.dir) ? aim.dir : null;
+    if (hoverCell) {
+      const a = cellToAction(state, hoverCell[0], hoverCell[1]);
+      return a && a[0] === "S" && isLegal(state, a) ? a[1] : null;
+    }
+    return seen.dash ? null : killingDir();
+  }
+  function killingDir() {
+    if (state.energy <= 0) return null;
+    let best = null, bestN = 0;
+    for (const k of DIR_KEYS) {
+      const n = dashPath(state, k).kills.length;
+      if (n > bestN) {
+        best = k;
+        bestN = n;
+      }
+    }
+    return best;
+  }
+  function messageText() {
+    if (state.status !== "playing") return "";
+    if (aim && aim.mode === "drag") {
+      if (!aim.dir) return "\u653E\u958B\u53D6\u6D88";
+      if (isLegal(state, "S" + aim.dir)) return "\u653E\u958B\u5C31\u885D\u523A\u3000\u62D6\u56DE\u81EA\u5DF1\u53D6\u6D88";
+      return state.energy === 0 ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB";
+    }
+    if (aim && aim.mode === "armed") return "\u518D\u9EDE\u4E00\u6B21\u540C\u65B9\u5411\u5C31\u885D\u523A\u3000\u9EDE\u5225\u8655\u53D6\u6D88";
+    if (notice) return notice;
+    if (!seen.dash && killingDir()) return touchMode ? "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1A\u5F9E\u81EA\u5DF1\u5F80\u6575\u4EBA\u62D6\u66F3\uFF0C\u653E\u958B\u5C31\u8CAB\u7A7F" : "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1AShift\uFF0B\u65B9\u5411\uFF0C\u4E00\u8DEF\u8CAB\u7A7F\u904E\u53BB";
+    if (!seen.dash && state.turn < 3) return "\u8D70\u5230\u548C\u6575\u4EBA\u540C\u4E00\u76F4\u7DDA\u4E0A\uFF0C\u518D\u885D\u523A\u8CAB\u7A7F\u7260";
+    if (!seen.charge && state.energy === 0 && state.shards.length === 0) return touchMode ? "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149" : "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u7A7A\u767D\u9375\u84C4\u5149";
+    if (tideCountdown(state) === 1) return tideText(state);
+    return turnText(state);
+  }
+  var viewOpts = () => ({ pose: noMotion() ? 0 : pose, previewDir: previewDir(), message: messageText(), help: helpOpen });
+  var uiOpts = () => ({ touch: touchMode, charge: state.status === "playing" && state.energy === 0, confirm: performance.now() < confirmUntil, pressed });
+  var render2 = (v) => render(v, uiOpts());
+  function frame(now) {
+    raf = 0;
+    let v;
+    if (anim) {
+      const t = anim.hold !== void 0 ? anim.hold : (now - anim.start) / 1e3;
+      if (t >= anim.dur) anim = null;
+      else v = anim.view(Math.max(0, t), viewOpts());
+    }
+    if (!v) v = idleView(state, viewOpts());
+    const t0 = performance.now();
+    render2(v);
+    window.__frameMs = performance.now() - t0;
+    if (anim && anim.hold === void 0) invalidate();
+  }
+  function invalidate() {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+  function syncText() {
+    statusEl.textContent = statusText(state);
+    tideEl.textContent = tideText(state);
+    messageEl.textContent = notice || turnText(state);
+  }
+  function insets() {
+    const q = params.get("safe");
+    if (q && /^\d+(,\d+){3}$/.test(q)) {
+      const [t, r, b, l] = q.split(",").map(Number);
+      return { t, r, b, l };
+    }
+    const cs = getComputedStyle(safeEl), n = (v) => parseFloat(v) || 0;
+    return { t: n(cs.paddingTop), r: n(cs.paddingRight), b: n(cs.paddingBottom), l: n(cs.paddingLeft) };
+  }
+  var MIN_TAP = 44;
+  function place() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    canvas2.style.width = vw + "px";
+    canvas2.style.height = vh + "px";
+    const l = layoutFor(vw, vh, { insets: insets(), touch: touchMode });
+    setLayout(l, l.fit * Math.min(2, window.devicePixelRatio || 1));
+    const put = (el, r, min) => {
+      if (!r) {
+        el.style.display = "none";
+        return;
+      }
+      let x = r.x * l.fit, y = r.y * l.fit, w = r.w * l.fit, h = r.h * l.fit;
+      if (min && w < min) {
+        x -= (min - w) / 2;
+        w = min;
+      }
+      if (min && h < min) {
+        y -= (min - h) / 2;
+        h = min;
+      }
+      el.style.display = "block";
+      el.style.left = x + "px";
+      el.style.top = y + "px";
+      el.style.width = w + "px";
+      el.style.height = h + "px";
+    };
+    put(boardEl, boardRect());
+    const b = buttonRects();
+    put(waitBtn, b.wait, MIN_TAP);
+    put(restartBtn, b.restart, MIN_TAP);
+    put(helpBtn, b.help, MIN_TAP);
+    invalidate();
+  }
+  function setTouchMode(on) {
+    if (on === touchMode) return;
+    touchMode = on;
+    place();
+  }
+  function start(seed) {
+    state = newGame(seed);
+    notice = "";
+    anim = null;
+    helpOpen = false;
+    aim = null;
+    confirmUntil = 0;
+    endedAt = -1e9;
+    syncText();
+    invalidate();
+  }
+  function act(action) {
+    if (state.status !== "playing") return false;
+    aim = null;
+    const next = step(state, action);
+    if (next === state) {
+      const dash = typeof action === "string" && action[0] === "S";
+      notice = dash && state.energy === 0 ? touchMode ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u7A7A\u767D\u9375\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : dash ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09" : "\u90A3\u4E00\u683C\u8D70\u4E0D\u904E\u53BB";
+      syncText();
+      invalidate();
+      return false;
+    }
+    const prev = state;
+    state = next;
+    notice = "";
+    confirmUntil = 0;
+    if (next.status !== "playing") endedAt = performance.now();
+    const ev = next.log[next.log.length - 1].events;
+    if (ev.some((e) => e.type === "kill")) markSeen("dash");
+    if (ev.some((e) => e.type === "charge")) markSeen("charge");
+    anim = noMotion() ? null : Object.assign(turnAnim(prev, next, action), { start: performance.now() });
+    syncText();
+    invalidate();
+    return true;
+  }
+  function toggleHelp(open) {
+    helpOpen = open === void 0 ? !helpOpen : open;
+    aim = null;
+    invalidate();
+  }
+  function tapRestart(touch) {
+    if (touch && performance.now() - endedAt < RESTART_GUARD_MS) return false;
+    start(freshSeed());
+    return true;
+  }
+  attachInput(boardEl, () => state, {
+    act: (a) => {
+      if (helpOpen) toggleHelp(false);
+      else act(a);
+    },
+    restart: () => start(freshSeed()),
+    tapRestart,
+    hover: (cell) => {
+      const same = !cell && !hoverCell || cell && hoverCell && cell[0] === hoverCell[0] && cell[1] === hoverCell[1];
+      hoverCell = cell;
+      if (!same) invalidate();
+    },
+    help: toggleHelp,
+    helpOpen: () => helpOpen,
+    aim: () => aim,
+    setAim: (a) => {
+      if (!a && !aim) return;
+      aim = a;
+      invalidate();
+    },
+    pointer: (type) => setTouchMode(type !== "mouse")
+  });
+  function button(el, id, fn) {
+    const press = (on) => {
+      const p = on ? id : pressed === id ? null : pressed;
+      if (p !== pressed) {
+        pressed = p;
+        invalidate();
+      }
+    };
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.isPrimary) press(true);
+    });
+    for (const t of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(t, () => press(false));
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      fn(ev);
+      el.blur();
+    });
+  }
+  button(helpBtn, "help", () => toggleHelp());
+  button(waitBtn, "wait", () => {
+    if (helpOpen) toggleHelp(false);
+    else if (state.status !== "playing") tapRestart(touchMode);
+    else act("W");
+  });
+  button(restartBtn, "restart", () => {
+    const now = performance.now();
+    if (state.status !== "playing" || state.turn === 0 || now < confirmUntil) {
+      start(freshSeed());
+      return;
+    }
+    if (helpOpen) toggleHelp(false);
+    confirmUntil = now + CONFIRM_MS;
+    setTimeout(invalidate, CONFIRM_MS + 30);
+    invalidate();
+  });
+  document.addEventListener("contextmenu", (ev) => {
+    if (touchMode) ev.preventDefault();
+  });
+  window.addEventListener("resize", place);
+  window.addEventListener("orientationchange", place);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", place);
+  motionQuery.addEventListener("change", invalidate);
+  setInterval(() => {
+    if (anim || noMotion() || document.hidden || helpOpen) return;
+    pose ^= 1;
+    invalidate();
+  }, TIME.idlePose * 1e3);
+  window.__game = {
+    newGame: (seed) => {
+      start(seed);
+      return hash(state);
+    },
+    act: (action) => act(action),
+    state: () => JSON.parse(JSON.stringify(state)),
+    hash: () => hash(state),
+    log: () => JSON.parse(JSON.stringify(state.log)),
+    legalActions: () => legalActions(state)
+  };
+  window.__view = {
+    hold: (t) => {
+      if (!anim) return false;
+      anim.hold = t;
+      invalidate();
+      return true;
+    },
+    animDur: () => anim ? anim.dur : 0,
+    drawAt: (t) => {
+      if (!anim) return false;
+      render2(anim.view(t, viewOpts()));
+      return true;
+    },
+    drawIdle: () => render2(idleView(state, viewOpts())),
+    help: toggleHelp,
+    textBoxes,
+    // 這一幀畫了哪些字（CSS px 外框），自動測試檢查重疊與出界用
+    touch: () => touchMode,
+    helpOpen: () => helpOpen,
+    confirming: () => performance.now() < confirmUntil,
+    aim: () => aim ? Object.assign({}, aim) : null
+  };
+  var param = params.get("seed");
+  place();
+  start(param !== null && /^\d+$/.test(param) ? Number(param) : freshSeed());
+})();
+</script>
+<script>
+  setTimeout(function () {
+    if (!window.__game) document.getElementById('nomodule').style.display = 'block';
+  }, 1000);
+</script>
+</body>
+</html>
