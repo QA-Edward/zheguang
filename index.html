@@ -62,14 +62,16 @@
   var isWall = (s, x, y) => s.walls[y * W + x] === 1;
   var enemyAt = (s, x, y) => s.enemies.find((e) => e.x === x && e.y === y) || null;
   var VARIANTS = ["A", "B", "C"];
-  var DEFAULT_RULES = { variant: "B", t0: 6, k: 5, shields: 2, facing: "last" };
+  var DEFAULT_RULES = { variant: "B", t0: 8, k: 5, shields: 2, facing: "last", chain: true, tideFull: true, extra: 1 };
   var DEFAULT_VARIANT = DEFAULT_RULES.variant;
   var OPPOSITE = { U: "D", D: "U", L: "R", R: "L" };
   var MAX_DARK = 2;
+  var FULL_DARK = 4;
+  var maxDark = (s) => s.tideFull ? FULL_DARK : MAX_DARK;
   var ring = (x, y) => Math.min(x, y, W - 1 - x, H - 1 - y);
   var isDark = (s, x, y) => ring(x, y) < s.dark;
   function tideCountdown(s) {
-    if (s.t0 <= 0 || s.dark >= MAX_DARK) return null;
+    if (s.t0 <= 0 || s.dark >= maxDark(s)) return null;
     return Math.max(1, s.t0 + s.k * s.dark - s.floorTurn);
   }
   function newGame(seed, opts) {
@@ -83,6 +85,13 @@
       k: Math.max(1, int(o.k, DEFAULT_RULES.k)),
       shields: int(o.shields, DEFAULT_RULES.shields),
       facing: o.facing === "intent" ? "intent" : "last",
+      chain: o.chain === true,
+      tideFull: o.tideFull === true,
+      extra: int(o.extra, DEFAULT_RULES.extra),
+      chaining: false,
+      // 連鎖狀態：這一回合還沒結束，玩家可再免費衝刺一次或按等待結束
+      chainSeg: 0,
+      // 這一回合已經衝了幾段（回合結束歸零）
       dark: 0,
       // 已變暗的圈數
       floorTurn: 0,
@@ -145,7 +154,7 @@
       s.walls = walls;
       if (allOpenCellsConnected(s)) break;
     }
-    const total = s.floor + 1;
+    const total = s.floor + 1 + s.extra;
     const turrets = s.floor >= 2 ? Math.floor(s.floor / 2) : 0;
     const shields = s.floor >= 3 ? Math.min(s.shields, Math.ceil((s.floor - 2) / 2)) : 0;
     s.enemies = [];
@@ -273,12 +282,13 @@
     if (a === "W") return true;
     if (typeof a !== "string") return false;
     if (a.length === 1 && DIRS[a]) {
+      if (s.chaining) return false;
       const x = s.px + DIRS[a][0];
       const y = s.py + DIRS[a][1];
       return inBounds(x, y) && !isWall(s, x, y) && !enemyAt(s, x, y);
     }
     if (a.length === 2 && a[0] === "S" && DIRS[a[1]]) {
-      return s.energy > 0 && dashPath(s, a[1]).cells.length > 0;
+      return (s.chaining || s.energy > 0) && dashPath(s, a[1]).cells.length > 0;
     }
     return false;
   }
@@ -296,6 +306,11 @@
       k: s.k,
       shields: s.shields,
       facing: s.facing,
+      chain: s.chain,
+      tideFull: s.tideFull,
+      extra: s.extra,
+      chaining: s.chaining,
+      chainSeg: s.chainSeg,
       dark: s.dark,
       floorTurn: s.floorTurn,
       floor: s.floor,
@@ -328,17 +343,23 @@
         events.push({ type: "death", by });
       }
     };
-    const entry = { turn: state2.turn + 1, floor: state2.floor, action, legal: legalActions(state2).length, events };
-    s.turn++;
+    const cont = state2.chaining;
+    if (!cont) s.turn++;
+    const entry = { turn: s.turn, floor: state2.floor, action, legal: legalActions(state2).length, events, seg: cont ? state2.chainSeg : 0 };
+    s.chaining = false;
     const touched = [[s.px, s.py]];
     const oldShards = s.shards;
     const newShards = [];
-    if (action.length === 1 && action !== "W") {
+    let picked = 0;
+    if (cont && action === "W") {
+      events.push({ type: "chainend", segs: state2.chainSeg });
+    } else if (action.length === 1 && action !== "W") {
       s.px += DIRS[action][0];
       s.py += DIRS[action][1];
       touched.push([s.px, s.py]);
     } else if (action[0] === "S") {
-      s.energy--;
+      if (!cont) s.energy--;
+      s.chainSeg++;
       const path = dashPath(s, action[1]);
       for (const c of path.cells) touched.push(c);
       for (const e of path.kills) {
@@ -361,11 +382,19 @@
       if (touched.some((t) => t[0] === c.x && t[1] === c.y)) {
         s.energy = Math.min(MAX_ENERGY, s.energy + 1);
         events.push({ type: "shard", x: c.x, y: c.y, energy: s.energy });
+        picked++;
       } else {
         left.push(c);
       }
     }
     s.shards = left;
+    if (s.chain && action[0] === "S" && picked > 0 && s.enemies.length > 0) {
+      s.chaining = true;
+      events.push({ type: "chain", seg: s.chainSeg });
+      s.log.push(entry);
+      return s;
+    }
+    s.chainSeg = 0;
     if (s.enemies.length === 0) {
       if (s.shards.length) {
         const before = s.energy;
@@ -400,7 +429,7 @@
       }
       if (s.status === "playing") {
         s.floorTurn++;
-        if (s.t0 > 0 && s.dark < MAX_DARK && s.floorTurn >= s.t0 + s.k * s.dark) {
+        if (s.t0 > 0 && s.dark < maxDark(s) && s.floorTurn >= s.t0 + s.k * s.dark) {
           s.dark++;
           events.push({ type: "tide", dark: s.dark });
         }
@@ -442,8 +471,12 @@
       s.nextId,
       s.status,
       s.death ? s.death.turn + ":" + s.death.floor + ":" + s.death.by : "-",
-      s.log.map((l) => l.turn + ":" + l.floor + l.action + l.legal + JSON.stringify(l.events)).join("|")
-    ].join("/");
+      s.log.map((l) => l.turn + ":" + l.floor + l.action + l.legal + JSON.stringify(l.events) + (l.seg ? "~" + l.seg : "")).join("|")
+    ].join("/") + v03(s);
+  }
+  function v03(s) {
+    if (!s.chain && !s.tideFull && !s.extra && !s.chaining && !s.chainSeg) return "";
+    return "/v03:" + [s.chain ? 1 : 0, s.tideFull ? 1 : 0, s.extra, s.chaining ? 1 : 0, s.chainSeg].join(",");
   }
   function hash(s) {
     const str = serialize(s);
@@ -1580,7 +1613,7 @@
     ["C", "\u8FFD\u5175\uFF1A\u4E0B\u4E00\u56DE\u5408\u54AC\u5411\u6731\u8272\u90A3\u4E00\u683C"],
     ["T", "\u7832\u624B\uFF1A\u4E0B\u4E00\u56DE\u5408\u5C04\u7A7F\u6574\u689D\u659C\u7D0B\u5E36"],
     ["S", "\u76FE\u5175\uFF1A\u6709\u76FE\u7684\u90A3\u4E00\u9762\u885D\u4E0D\u7A7F\uFF0C\u7E5E\u5230\u5074\u9762\u6216\u80CC\u9762"],
-    ["K", "\u788E\u7247\uFF1A\u8D70\u904E\u53BB\uFF0C\u80FD\u91CF +1"],
+    ["K", "\u788E\u7247\uFF1A\u8D70\u904E\u53BB\uFF0C\u80FD\u91CF +1\uFF1B\u885D\u523A\u64BF\u5230\u53EF\u514D\u8CBB\u518D\u885D\u4E00\u6B21"],
     ["D", "\u6697\u6F6E\uFF1A\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u4E0B\u4E00\u56DE\u5408\u6C89\u6C92\uFF1B\u7AD9\u5728\u6C89\u6C92\u7684\u683C\u5B50\u6BCF\u56DE\u5408 \u22121"]
   ];
   var HELP_KEYS = [
@@ -1768,7 +1801,7 @@
       num(P, "?", L2.help.xr - 28, L2.help.y + 14, 40, "c");
       label(ui.touch ? "\u8AAA\u660E" : "\u8AAA\u660E H", L2.help.xr - 40, L2.help.y + 42, font(lp), "right", KEY);
     }
-    if (L2.btn.wait) drawBtn(P, L2.btn.wait, "wait", ui.charge ? "\u84C4\u5149" : "\u7B49\u5F85", { pressed: ui.pressed === "wait", charge: ui.charge });
+    if (L2.btn.wait) drawBtn(P, L2.btn.wait, "wait", ui.chain ? "\u7D50\u675F" : ui.charge ? "\u84C4\u5149" : "\u7B49\u5F85", { pressed: ui.pressed === "wait", charge: ui.charge });
     if (L2.btn.restart) drawBtn(P, L2.btn.restart, "restart", ui.confirm ? "\u518D\u9EDE\u4E00\u6B21" : "\u91CD\u4F86", { pressed: ui.pressed === "restart", alert: ui.confirm });
     if (L2.btn.help) drawBtn(P, L2.btn.help, "help", "\u8AAA\u660E", { pressed: ui.pressed === "help" });
     const c = L2.ctl;
@@ -1778,7 +1811,7 @@
     if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
-  var NO_UI = { touch: false, charge: false, confirm: false, pressed: null };
+  var NO_UI = { touch: false, charge: false, chain: false, confirm: false, pressed: null };
   function render(v, ui) {
     ui = ui || NO_UI;
     texts = [];
@@ -1807,9 +1840,9 @@
   function tideText(s) {
     if (s.t0 <= 0) return "";
     const cd = tideCountdown(s);
-    if (cd === null) return "\u6697\u6F6E\uFF1A\u53EA\u5269\u4E2D\u592E 3\xD73";
+    if (cd === null) return s.tideFull ? "\u6697\u6F6E\uFF1A\u5168\u6697\uFF0C\u6BCF\u56DE\u5408 \u22121" : "\u6697\u6F6E\uFF1A\u53EA\u5269\u4E2D\u592E 3\xD73";
     if (cd === 1) return "\u6697\u6F6E\uFF1A\u9019\u4E00\u56DE\u5408\u7D50\u675F\u6642\uFF0C\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u8B8A\u6697";
-    return `\u6697\u6F6E\uFF1A\u518D ${cd} \u56DE\u5408\uFF0C${s.dark === 0 ? "\u6700\u5916\u5708" : "\u7B2C\u4E8C\u5708"}\u8B8A\u6697`;
+    return `\u6697\u6F6E\uFF1A\u518D ${cd} \u56DE\u5408\uFF0C${["\u6700\u5916\u5708", "\u7B2C\u4E8C\u5708", "\u7B2C\u4E09\u5708", "\u4E2D\u592E"][s.dark]}\u8B8A\u6697`;
   }
   function turnText(s) {
     if (s.status === "lost") return deathText(s);
@@ -1822,6 +1855,7 @@
     if (shards) parts.push(`\u788E\u7247 +${shards}`);
     for (const e of ev) {
       if (e.type === "charge") parts.push("\u84C4\u5149 +1");
+      if (e.type === "chain") parts.push(`\u9023\u9396\u7B2C ${e.seg} \u6BB5`);
       if (e.type === "recycle") parts.push(`\u56DE\u6536\u788E\u7247 +${e.gained}`);
       if (e.type === "tide") parts.push("\u6697\u6F6E\u5F80\u5167\u4E00\u5708");
       if (e.type === "hurt") parts.push(e.by === "D" ? "\u7AD9\u5728\u6697\u6F6E\u88E1\uFF0C\u751F\u547D \u22121" : `${HIT[e.by]}\uFF0C\u751F\u547D \u22121`);
@@ -1914,7 +1948,7 @@
       return { e, t: passTime(k.x, k.y), ang: enemyAng(a, e) };
     });
     const picked = ev.filter((e) => e.type === "shard").map((e) => ({ x: e.x, y: e.y, t: passTime(e.x, e.y) }));
-    const enemyPhase = !floorEv && !won;
+    const enemyPhase = !floorEv && !won && !b.chaining;
     const tT = TE + TIME.tideDelay;
     const hurts = ev.filter((e) => e.type === "hurt").map((e) => ({ by: e.by, t: e.by === "D" ? tideEv ? tT + TIME.tide * 0.7 : TE + TIME.enemy * 0.8 : TE + TIME.enemyHit }));
     let endB = TE + TIME.enemy;
@@ -1923,6 +1957,7 @@
     let dur;
     if (floorEv) dur = TE + TIME.wipeHalf * 2;
     else if (won) dur = TE + 0.24;
+    else if (b.chaining) dur = Math.max(TE + 0.24, ...killed.map((k) => k.t + TIME.killSplit));
     else dur = Math.max(endB + TIME.intentPop, ...killed.map((k) => k.t + TIME.killSplit)) + (lost ? 0.1 : 0);
     const impulses = [];
     for (const k of killed) impulses.push({ t: k.t, v: [d[0] * KICK.kill, d[1] * KICK.kill] });
@@ -2039,7 +2074,7 @@
       const hud = hudOf(a);
       hud.turn = b.turn;
       hud.hp = a.hp - hurts.filter((h) => t >= h.t).length;
-      hud.energy = enemyPhase && t >= TE ? b.energy : Math.min(3, a.energy - (dash && t >= TIME.dashAnt ? 1 : 0) + picked.filter((p) => t >= p.t).length + (charge && t >= TE * 0.5 ? 1 : 0));
+      hud.energy = enemyPhase && t >= TE ? b.energy : Math.min(3, a.energy - (dash && !a.chaining && t >= TIME.dashAnt ? 1 : 0) + picked.filter((p) => t >= p.t).length + (charge && t >= TE * 0.5 ? 1 : 0));
       if (popped) {
         hud.cd = tideCountdown(b);
       }
@@ -2124,7 +2159,7 @@
     return seen.dash ? null : killingDir();
   }
   function killingDir() {
-    if (state.energy <= 0) return null;
+    if (state.energy <= 0 && !state.chaining) return null;
     let best = null, bestN = 0;
     for (const k of DIR_KEYS) {
       const n = dashPath(state, k).kills.length;
@@ -2140,18 +2175,20 @@
     if (aim && aim.mode === "drag") {
       if (!aim.dir) return "\u653E\u958B\u53D6\u6D88";
       if (isLegal(state, "S" + aim.dir)) return "\u653E\u958B\u5C31\u885D\u523A\u3000\u62D6\u56DE\u81EA\u5DF1\u53D6\u6D88";
-      return state.energy === 0 ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB";
+      return state.energy === 0 && !state.chaining ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB";
     }
     if (aim && aim.mode === "armed") return "\u518D\u9EDE\u4E00\u6B21\u540C\u65B9\u5411\u5C31\u885D\u523A\u3000\u9EDE\u5225\u8655\u53D6\u6D88";
     if (notice) return notice;
+    if (state.chaining) return CHAIN_HINT();
     if (!seen.dash && killingDir()) return touchMode ? "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1A\u5F9E\u81EA\u5DF1\u5F80\u6575\u4EBA\u62D6\u66F3\uFF0C\u653E\u958B\u5C31\u8CAB\u7A7F" : "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1AShift\uFF0B\u65B9\u5411\uFF0C\u4E00\u8DEF\u8CAB\u7A7F\u904E\u53BB";
     if (!seen.dash && state.turn < 3) return "\u8D70\u5230\u548C\u6575\u4EBA\u540C\u4E00\u76F4\u7DDA\u4E0A\uFF0C\u518D\u885D\u523A\u8CAB\u7A7F\u7260";
     if (!seen.charge && state.energy === 0 && state.shards.length === 0) return touchMode ? "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149" : "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u7A7A\u767D\u9375\u84C4\u5149";
     if (tideCountdown(state) === 1) return tideText(state);
     return turnText(state);
   }
+  var CHAIN_HINT = () => touchMode ? "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u9EDE\u300C\u7D50\u675F\u300D\u6216\u9EDE\u81EA\u5DF1\u7D50\u675F" : "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u7B49\u5F85\u9375\u7D50\u675F";
   var viewOpts = () => ({ pose: noMotion() ? 0 : pose, previewDir: previewDir(), message: messageText(), help: helpOpen });
-  var uiOpts = () => ({ touch: touchMode, charge: state.status === "playing" && state.energy === 0, confirm: performance.now() < confirmUntil, pressed });
+  var uiOpts = () => ({ touch: touchMode, charge: state.status === "playing" && state.energy === 0 && !state.chaining, chain: state.status === "playing" && state.chaining, confirm: performance.now() < confirmUntil, pressed });
   var render2 = (v) => render(v, uiOpts());
   function frame(now) {
     raf = 0;
@@ -2173,7 +2210,7 @@
   function syncText() {
     statusEl.textContent = statusText(state);
     tideEl.textContent = tideText(state);
-    messageEl.textContent = notice || turnText(state);
+    messageEl.textContent = notice || (state.status === "playing" && state.chaining ? CHAIN_HINT() + "\u3000" + turnText(state) : turnText(state));
   }
   function insets() {
     const q = params.get("safe");
@@ -2223,8 +2260,8 @@
     touchMode = on;
     place();
   }
-  function start(seed) {
-    state = newGame(seed);
+  function start(seed, rules) {
+    state = newGame(seed, rules);
     notice = "";
     anim = null;
     helpOpen = false;
@@ -2240,7 +2277,7 @@
     const next = step(state, action);
     if (next === state) {
       const dash = typeof action === "string" && action[0] === "S";
-      notice = dash && state.energy === 0 ? touchMode ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u7A7A\u767D\u9375\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : dash ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09" : "\u90A3\u4E00\u683C\u8D70\u4E0D\u904E\u53BB";
+      notice = state.chaining && !dash ? touchMode ? "\u9023\u9396\u4E2D\u4E0D\u80FD\u8D70\uFF1A\u62D6\u66F3\u518D\u885D\u4E00\u6B21\uFF0C\u6216\u9EDE\u300C\u7D50\u675F\u300D" : "\u9023\u9396\u4E2D\u4E0D\u80FD\u8D70\uFF1AShift\uFF0B\u65B9\u5411\u518D\u885D\u4E00\u6B21\uFF0C\u6216\u7B49\u5F85\u9375\u7D50\u675F" : dash && state.energy === 0 ? touchMode ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u7A7A\u767D\u9375\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : dash ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09" : "\u90A3\u4E00\u683C\u8D70\u4E0D\u904E\u53BB";
       syncText();
       invalidate();
       return false;
@@ -2338,10 +2375,11 @@
     invalidate();
   }, TIME.idlePose * 1e3);
   window.__game = {
-    newGame: (seed) => {
-      start(seed);
+    newGame: (seed, rules) => {
+      start(seed, rules);
       return hash(state);
     },
+    // rules 可省略；給測試切換規則參數用
     act: (action) => act(action),
     state: () => JSON.parse(JSON.stringify(state)),
     hash: () => hash(state),
