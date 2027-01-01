@@ -126,10 +126,10 @@
   }
   function bfs(s, sx, sy, blocked) {
     const dist = new Array(W * H).fill(-1);
-    const queue = [[sx, sy]];
+    const queue2 = [[sx, sy]];
     dist[sy * W + sx] = 0;
-    for (let i = 0; i < queue.length; i++) {
-      const [x, y] = queue[i];
+    for (let i = 0; i < queue2.length; i++) {
+      const [x, y] = queue2[i];
       for (const k of DIR_KEYS) {
         const nx = x + DIRS[k][0];
         const ny = y + DIRS[k][1];
@@ -137,7 +137,7 @@
         if (dist[ny * W + nx] !== -1) continue;
         if (blocked && blocked(nx, ny)) continue;
         dist[ny * W + nx] = dist[y * W + x] + 1;
-        queue.push([nx, ny]);
+        queue2.push([nx, ny]);
       }
     }
     return dist;
@@ -743,7 +743,8 @@
     threatPulse: 0.1,
     pool: 0.3,
     spent: 0.45,
-    sunk: 0.6,
+    wallTop: 0.55,
+    sunk: 0.45,
     ghost: 0.6
   };
   var WALL = { inset: 4, face: 18 };
@@ -761,30 +762,54 @@
     outQuad: (t) => 1 - (1 - t) * (1 - t),
     outQuart: (t) => 1 - Math.pow(1 - t, 4),
     inOutSine: (t) => 0.5 - 0.5 * Math.cos(Math.PI * t),
-    outBack: (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2)
+    outBack: (t) => 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2),
+    // 衝刺滑行：起步慢、越來越快，到落點時還帶著速度（減速交給落地的過衝回彈）
+    slide: (t) => Math.pow(t, SLIDE_POW),
+    slideInv: (y) => Math.pow(y, 1 / SLIDE_POW),
+    // 走到全程的 y 要花多少比例的時間（擊殺與音效時間點用）
+    // 過衝再回來：0 → 最遠（約 0.37 處）→ 0，頭有速度、尾速度為零
+    rebound: (t) => Math.sin(Math.PI * t) * (1 - t) * 1.72,
+    // 抬起再落下（走一步、敵人跳一格）：0 → 1 → 0
+    hop: (t) => Math.sin(Math.PI * t)
   };
+  var SLIDE_POW = 1.6;
   var TIME = {
-    walk: 0.11,
-    wait: 0.06,
-    dashAnt: 0.035,
-    dashSlide: 0.085,
-    dashSettle: 0.09,
-    killSplit: 0.24,
-    stampDelay: 0.08,
+    walk: 0.14,
+    wait: 0.07,
+    dashAnt: 0.05,
+    dashSlide: 0.11,
+    dashSettle: 0.16,
+    killSplit: 0.3,
+    scraps: 0.46,
+    stampDelay: 0.1,
     stampDrop: 0.06,
-    stampSettle: 0.1,
-    enemy: 0.16,
-    enemyHit: 0.08,
-    fire: 0.14,
+    stampSettle: 0.12,
+    enemy: 0.24,
+    enemyMove: 0.19,
+    enemyStagger: 0.025,
+    enemyHit: 0.55,
+    // enemyHit：撲咬命中在這隻敵人自己那段動作的 55%
+    fireWind: 0.05,
+    fire: 0.16,
     tideDelay: 0.08,
-    tide: 0.14,
-    intentPop: 0.06,
-    wipeHalf: 0.14,
-    hurtFlash: 0.09,
-    idlePose: 0.5
-    // 待機是兩個姿勢輪流，不是每幀動畫
+    tide: 0.16,
+    intentPop: 0.08,
+    hurtStop: 0.06,
+    // 主角受擊的停格：整個畫面凍住，只有套印錯位在動
+    hurtFlash: 0.07,
+    floorOut: 0.16,
+    floorIn: 0.32,
+    // 換層：舊版一塊一塊刮掉、新版一塊一塊印上
+    intro: 0.5,
+    // 開場：黃 → 朱 → 青三塊版依序印上
+    banner: 0.34,
+    // 通關／失敗：紙條攤開 0.2 ＋ 標題蓋印 0.14
+    reduced: 0.2,
+    // 減少動態：不位移，只做墨量階梯
+    idleTick: 0.2
+    // 待機每 0.2 秒看一次有沒有東西該換姿勢（像逐格拍的紙偶），不是每幀動畫
   };
-  var KICK = { kill: 6, hurt: 7, stamp: 2.5, decay: 22, freq: 60 };
+  var KICK = { kill: 6, hurt: 9, stamp: 2.5, decay: 22, freq: 60, tide: 7, tideDecay: 9 };
 
   // src/print.js
   var main = null;
@@ -799,6 +824,7 @@
   var cur = dyn;
   var paperCv = null;
   var speckCv = null;
+  var boxes = [];
   function rng(seed) {
     let s = seed >>> 0;
     return () => {
@@ -890,6 +916,8 @@
     speck.ctx.setTransform(S, 0, 0, S, 0, 0);
     speck.ctx.fillStyle = speck.ctx.createPattern(dots, "repeat");
     speck.ctx.fillRect(0, 0, BOARD + PAD * 2, BOARD + PAD * 2);
+    hudCv = null;
+    hudKey = null;
   }
   function fillTone(c, k, tone, rule) {
     if (tone <= 0.02) return;
@@ -1063,35 +1091,117 @@
   function endStatic() {
     cur = dyn;
   }
-  function beginFrame() {
+  var hudCv = null;
+  var hudKey = null;
+  var hudBoxes = [];
+  var part = null;
+  function beginFrame(key, drawHud2, rects) {
     cur = dyn;
-    boxes = [];
+    const hit = key !== void 0 && key === hudKey && !!hudCv;
+    part = null;
+    if (hit && rects) {
+      part = rects.map((r) => {
+        const x0 = Math.max(0, Math.floor(r[0] * S)), y0 = Math.max(0, Math.floor(r[1] * S));
+        const x1 = Math.min(canvas.width, Math.ceil((r[0] + r[2]) * S)), y1 = Math.min(canvas.height, Math.ceil((r[1] + r[3]) * S));
+        const e = Math.ceil(3 * S);
+        const px0 = Math.max(0, x0 - ox - e), py0 = Math.max(0, y0 - oy - e), px1 = Math.min(psize, x1 - ox + e), py1 = Math.min(psize, y1 - oy + e);
+        return { m: [x0, y0, x1 - x0, y1 - y0], p: [px0, py0, px1 - px0, py1 - py0] };
+      }).filter((r) => r.m[2] > 0 && r.m[3] > 0 && r.p[2] > 0 && r.p[3] > 0);
+    }
     for (const k of "rcy") {
       const c = dyn[k].ctx;
       c.setTransform(1, 0, 0, 1, 0, 0);
-      c.globalCompositeOperation = "copy";
-      c.drawImage(sta[k].cv, 0, 0);
-      c.globalCompositeOperation = "source-over";
+      if (part) {
+        for (const r of part) {
+          c.clearRect(...r.p);
+          c.drawImage(sta[k].cv, ...r.p, ...r.p);
+        }
+        c.save();
+        c.beginPath();
+        for (const r of part) c.rect(...r.p);
+        c.clip();
+      } else {
+        c.globalCompositeOperation = "copy";
+        c.drawImage(sta[k].cv, 0, 0);
+        c.globalCompositeOperation = "source-over";
+      }
       c.setTransform(...c.__base);
     }
     main.setTransform(1, 0, 0, 1, 0, 0);
+    if (hit) {
+      if (part) {
+        main.globalCompositeOperation = "source-over";
+        for (const r of part) main.drawImage(hudCv.cv, ...r.m, ...r.m);
+      } else {
+        main.globalCompositeOperation = "copy";
+        main.drawImage(hudCv.cv, 0, 0);
+        main.globalCompositeOperation = "source-over";
+      }
+      boxes = hudBoxes.slice();
+      return;
+    }
+    boxes = [];
     main.globalCompositeOperation = "copy";
     main.drawImage(paperCv, 0, 0);
     main.globalCompositeOperation = "source-over";
+    drawHud2();
+    if (key === void 0) {
+      hudKey = null;
+      return;
+    }
+    if (!hudCv) hudCv = mk(canvas.width, canvas.height);
+    hudCv.ctx.globalCompositeOperation = "copy";
+    hudCv.ctx.drawImage(canvas, 0, 0);
+    hudKey = key;
+    hudBoxes = boxes.slice();
   }
-  function composeBoard(kick) {
+  var hudCached = (key) => !!hudCv && key === hudKey;
+  function endFrame() {
+    if (!part) return;
+    for (const k of "rcy") dyn[k].ctx.restore();
+    part = null;
+  }
+  function composeBoard(kick, plates) {
     main.setTransform(1, 0, 0, 1, 0, 0);
+    if (part) {
+      for (const r of part) {
+        const [x, y, w, h] = r.m;
+        main.globalCompositeOperation = "source-over";
+        main.drawImage(hudCv.cv, x, y, w, h, x, y, w, h);
+        main.globalCompositeOperation = "multiply";
+        for (const k of "yrc") {
+          const X2 = ox + Math.round(REG[k][0] * S), Y2 = oy + Math.round(REG[k][1] * S);
+          const sx2 = Math.max(0, x - X2), sy2 = Math.max(0, y - Y2), sw2 = Math.min(psize, x + w - X2) - sx2, sh2 = Math.min(psize, y + h - Y2) - sy2;
+          if (sw2 > 0 && sh2 > 0) main.drawImage(dyn[k].cv, sx2, sy2, sw2, sh2, sx2 + X2, sy2 + Y2, sw2, sh2);
+        }
+        main.globalCompositeOperation = "source-over";
+        const sx = Math.max(0, x - ox), sy = Math.max(0, y - oy), sw = Math.min(psize, x + w - ox) - sx, sh = Math.min(psize, y + h - oy) - sy;
+        if (sw > 0 && sh > 0) main.drawImage(speckCv, sx, sy, sw, sh, sx + ox, sy + oy, sw, sh);
+      }
+      main.setTransform(S, 0, 0, S, 0, 0);
+      return;
+    }
     main.globalCompositeOperation = "multiply";
     for (const k of "yrc") {
+      const pl = plates && plates[k];
       const dx = REG[k][0] + (kick ? kick[k][0] : 0);
-      const dy = REG[k][1] + (kick ? kick[k][1] : 0);
-      main.drawImage(dyn[k].cv, ox + Math.round(dx * S), oy + Math.round(dy * S));
+      const dy = REG[k][1] + (kick ? kick[k][1] : 0) + (pl && pl.dy ? pl.dy : 0);
+      const X2 = ox + Math.round(dx * S), Y2 = oy + Math.round(dy * S);
+      if (!pl || pl.show >= 1) {
+        main.drawImage(dyn[k].cv, X2, Y2);
+        continue;
+      }
+      if (pl.show <= 0) continue;
+      const h = Math.max(1, Math.round(psize * pl.show)), top = pl.keep === "bottom" ? psize - h : 0;
+      main.drawImage(dyn[k].cv, 0, top, psize, h, X2, Y2 + top, psize, h);
+      const bar = Math.round(5 * S), by = pl.keep === "bottom" ? Y2 + top : Y2 + h - bar;
+      main.fillStyle = INK[k];
+      main.fillRect(X2 + Math.round((PAD - 6) * S), by, Math.round((BOARD + 12) * S), bar);
     }
     main.globalCompositeOperation = "source-over";
     main.drawImage(speckCv, ox, oy);
     main.setTransform(S, 0, 0, S, 0, 0);
   }
-  var boxes = [];
   var textBoxes = () => boxes.map((b) => ({ txt: b.txt, x0: b.x0 * L.fit, y0: b.y0 * L.fit, x1: b.x1 * L.fit, y1: b.y1 * L.fit }));
   function measure(txt, font2) {
     main.font = font2;
@@ -1113,32 +1223,6 @@
     main.fillText(txt, x, y);
     noteText(txt, x, y, font2, align);
   }
-  function wipe(w, E3) {
-    if (w <= 0) return;
-    main.setTransform(S, 0, 0, S, 0, 0);
-    main.save();
-    main.beginPath();
-    main.rect(L.BX - PAD, L.BY - PAD, BOARD + PAD * 2, BOARD + PAD * 2 + 10);
-    main.clip();
-    const g = 44;
-    main.fillStyle = INK.paper;
-    main.beginPath();
-    for (let j = -1; j * g < BOARD + PAD * 2 + g; j++) {
-      for (let i = -1; i * g < BOARD + PAD * 2 + g; i++) {
-        const x = L.BX - PAD + i * g + (j % 2 ? g / 2 : 0);
-        const y = L.BY - PAD + j * g;
-        const local = clamp(w * 1.7 - (i + j) * g / (2 * (BOARD + PAD * 2)) * 0.7);
-        const r = E3(local) * g * 0.78;
-        if (r > 0.3) {
-          main.moveTo(x + r, y);
-          main.arc(x, y, r, 0, 7);
-        }
-      }
-    }
-    main.fill();
-    main.restore();
-  }
-  var clamp = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
 
   // src/render.js
   var u = CELL;
@@ -1272,6 +1356,14 @@
   var LANTERN = {
     sil: (k) => rhombus(k),
     paint(P, k, o) {
+      if (o.dead) {
+        P.ink(rhombus(k), "c", TONE.spent);
+        return;
+      }
+      if (o.hurt === "D") {
+        P.ink(both(rhombus(k), rhombus(k * o.core)), "c", 1, "evenodd");
+        return;
+      }
       if (o.hurt) {
         P.ink(rhombus(k), "r");
         return;
@@ -1280,61 +1372,63 @@
       P.ink(rhombus(k * o.core), "y");
     }
   };
+  var mirror = (pts) => pts.map((p) => [p[0], -p[1]]).reverse();
+  var beetleBack = (k) => poly(sc([[0.07, -0.15], [-0.01, -0.27], [-0.24, -0.26], [-0.35, -0.13], [-0.35, 0.13], [-0.24, 0.26], [-0.01, 0.27], [0.07, 0.15]], k));
+  var jawPts = (g) => [[0, 0.2], [0.2, 0.29 + 0.25 * g], [0.36, 0.23 + 0.7 * g], [0.43, 0.05 + g], [0.31, 0.13 + 0.8 * g], [0.2, 0.17 + 0.5 * g], [0.06, 0.1]];
   var jaws = (k, open) => {
-    const f = 0.19 + 0.07 * open;
-    return poly(sc([[0.37, -f], [0.12, -0.33], [-0.2, -0.28], [-0.34, 0], [-0.2, 0.28], [0.12, 0.33], [0.37, f], [0.08, 0.1], [-0.07, 0], [0.08, -0.1]], k));
+    const g = 0.13 * open;
+    return both(poly(sc(jawPts(g), k)), poly(sc(mirror(jawPts(g)), k)));
   };
+  var beetleSeams = (k) => both(rect(-0.33 * u * k, -1.25, 0.28 * u * k, 2.5), rect(-0.05 * u * k - 1.25, -0.25 * u * k, 2.5, 0.5 * u * k));
   var eyes = (k, x, y, r) => both(circ(x * u * k, -y * u * k, r * u * k), circ(x * u * k, y * u * k, r * u * k));
   var CHASER = {
-    sil: (k, o) => jaws(k, o.open || 0),
+    sil: (k, o) => both(beetleBack(k), jaws(k, o.open || 0)),
     paint(P, k, o) {
       const t = o.tone === void 0 ? 1 : o.tone;
-      P.ink(jaws(k, o.open || 0), o.marked || o.solid ? "rc" : "r", t);
+      P.ink(beetleBack(k), o.marked || o.solid ? "rc" : "r", t);
+      if (k > 0.8 && !o.solid) P.knock(beetleSeams(k));
       if (o.marked) {
-        P.knock(eyes(k, -0.1, 0.17, 0.055));
-        P.ink(eyes(k, -0.1, 0.17, 0.055), "y");
-      } else {
-        P.ink(eyes(k, -0.1, 0.17, 0.055), "c", t);
-        P.ink(poly(sc([[-0.34, 0], [-0.2, -0.28], [-0.165, -0.275], [-0.265, 0], [-0.165, 0.275], [-0.2, 0.28]], k)), "c", t);
-      }
+        P.knock(jaws(k, o.open || 0));
+        P.ink(jaws(k, o.open || 0), "y");
+      } else P.ink(jaws(k, o.open || 0), "rc", t);
     }
   };
   var shieldBody = (k) => {
     const a = 0.23, ch = 0.08, x0 = -0.07;
     return poly(sc([[x0 - a + ch, -a], [x0 + a - ch, -a], [x0 + a, -a + ch], [x0 + a, a - ch], [x0 + a - ch, a], [x0 - a + ch, a], [x0 - a, a - ch], [x0 - a, -a + ch]], k));
   };
-  var shieldSlab = (k) => rrect(0.26 * u * k, -0.4 * u * k, 0.15 * u * k, 0.8 * u * k, RAD);
+  var shieldSlab = (k, bob) => rrect(0.26 * u * k + (bob || 0), -0.4 * u * k, 0.15 * u * k, 0.8 * u * k, RAD);
   var SHIELD = {
-    sil: (k) => both(shieldBody(k), shieldSlab(k)),
+    sil: (k, o) => both(shieldBody(k), shieldSlab(k, (o && o.bob || 0) * 2)),
     paint(P, k, o) {
       const t = o.tone === void 0 ? 1 : o.tone;
       P.ink(shieldBody(k), o.marked || o.solid ? "rc" : "r", t);
       if (o.marked) {
         P.knock(eyes(k, 0.02, 0.1, 0.05));
         P.ink(eyes(k, 0.02, 0.1, 0.05), "y");
-      } else P.ink(eyes(k, 0.02, 0.1, 0.05), "c", t);
-      P.ink(shieldSlab(k), "rc", t);
-      P.knock(rect(0.315 * u * k, -0.28 * u * k, 0.04 * u * k, 0.56 * u * k));
+      } else if (!o.blink) P.ink(eyes(k, 0.02, 0.1, 0.05), "c", t);
+      const bob = (o.bob || 0) * 2;
+      P.ink(shieldSlab(k, bob), "rc", t);
+      P.knock(rect(0.315 * u * k + bob, -0.28 * u * k, 0.04 * u * k, 0.56 * u * k));
     }
   };
-  var gunWheels = (k) => both(rrect(-0.28 * u * k, -0.37 * u * k, 0.34 * u * k, 0.12 * u * k, RAD), rrect(-0.28 * u * k, 0.25 * u * k, 0.34 * u * k, 0.12 * u * k, RAD));
-  var gunCarriage = (k) => both(rect(-0.17 * u * k, -0.27 * u * k, 0.14 * u * k, 0.54 * u * k), circ(-0.12 * u * k, 0, 0.17 * u * k));
-  var gunBarrel = (k, rc) => rect((-0.1 - rc) * u * k, -0.1 * u * k, 0.5 * u * k, 0.2 * u * k);
-  var gunMuzzle = (k, rc) => rrect((0.31 - rc) * u * k, -0.15 * u * k, 0.14 * u * k, 0.3 * u * k, RAD);
-  var gunBand = (k, rc) => rect((0.08 - rc) * u * k, -0.1 * u * k, 0.06 * u * k, 0.2 * u * k);
+  var GUN_C = -0.1;
+  var legPts = [[-0.14, 0.13], [-0.4, 0.34], [-0.47, 0.24], [-0.24, 0.02]];
+  var gunTrail = (k) => both(poly(sc(legPts, k)), poly(sc(mirror(legPts), k)));
+  var gunBase = (k) => circ(GUN_C * u * k, 0, 0.215 * u * k);
+  var gunHub = (k) => circ(GUN_C * u * k, 0, 0.11 * u * k);
+  var gunBarrel = (k, rc) => rect((GUN_C - rc) * u * k, -0.085 * u * k, 0.46 * u * k, 0.17 * u * k);
+  var gunMuzzle = (k, rc) => rrect((0.31 - rc) * u * k, -0.15 * u * k, 0.13 * u * k, 0.3 * u * k, RAD);
   var GUNNER = {
-    sil: (k, o) => both(gunWheels(k), gunCarriage(k), gunBarrel(k, o.recoil || 0), gunMuzzle(k, o.recoil || 0)),
+    sil: (k, o) => both(gunTrail(k), gunBase(k), gunBarrel(k, o.recoil || 0), gunMuzzle(k, o.recoil || 0)),
     paint(P, k, o) {
       const t = o.tone === void 0 ? 1 : o.tone, rc = o.recoil || 0, dark = o.marked || o.solid;
-      P.ink(both(gunCarriage(k), gunBarrel(k, rc)), dark ? "rc" : "r", t);
-      P.ink(gunWheels(k), "rc", t);
+      P.ink(both(gunTrail(k), gunBase(k)), dark ? "rc" : "r", t);
+      P.ink(both(gunHub(k), gunBarrel(k, rc)), "rc", t);
       if (o.marked) {
         P.knock(gunMuzzle(k, rc));
         P.ink(gunMuzzle(k, rc), "y");
-      } else {
-        P.ink(gunMuzzle(k, rc), "rc", t);
-        P.ink(gunBand(k, rc), "c", t);
-      }
+      } else P.ink(gunMuzzle(k, rc), "rc", t);
     }
   };
   var shardQuad = (k) => poly(sc([[-0.12, -0.02], [0.02, -0.17], [0.15, 0.03], [-0.01, 0.16]], k));
@@ -1348,13 +1442,15 @@
   };
   var DEF = { C: CHASER, S: SHIELD, T: GUNNER };
   function body(P, def, x, y, rot, k, o) {
-    P.push(x, y, rot, o.sx, o.sy);
-    P.knock(def.sil(k, o), P.halo);
-    def.paint(P, k, o);
+    const l = o.lift || 0;
+    P.push(x - 2.5 * l, y - 3.5 * l, rot, o.sx, o.sy);
+    P.knock(def.sil(k * (1 + 0.05 * l), o), P.halo);
+    def.paint(P, k * (1 + 0.05 * l), o);
     P.pop();
   }
   function shadow(P, def, x, y, rot, k, o) {
-    P.push(x + SHADOW[0] * k, y + SHADOW[1] * k, rot, o.sx, o.sy);
+    const l = 1 + 1.3 * (o.lift || 0);
+    P.push(x + SHADOW[0] * k * l, y + SHADOW[1] * k * l, rot, o.sx, o.sy);
     P.ink(def.sil(k, o), "c", SHADOW_TONE);
     P.pop();
   }
@@ -1448,18 +1544,18 @@
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (test(i, j)) c.rect(L2.BX + i * CELL, L2.BY + j * CELL, CELL, CELL);
     };
   }
-  function waves(P, test, keys, phase) {
+  function waves(P, test, keys, phase, rows, line) {
     P.each(keys, (c, k) => {
       c.save();
       c.beginPath();
       cellsPath(test)(c);
       c.clip();
       c.strokeStyle = INK[k];
-      c.lineWidth = WAVE.line;
+      c.lineWidth = line || WAVE.line;
       c.lineJoin = "round";
       c.beginPath();
       for (let j = 0; j < H; j++) {
-        for (const dy of WAVE.rows) {
+        for (const dy of rows || WAVE.rows) {
           const y0 = L2.BY + j * CELL + dy;
           for (let x = 0; x <= BOARD; x += 4) {
             const yy = y0 + WAVE.amp * Math.sin((x + j % 2 * 11) / WAVE.len * TAU + phase);
@@ -1479,10 +1575,13 @@
       return;
     }
     P.knock(rrect(x, y, s, s, RAD), P.halo);
-    P.ink(rrect(x, y, s, s, RAD), "c");
-    P.ink(rrect(x, y + s - f, s, f, RAD), "r");
-    const th = s - f, m = y + Math.round(th / 2) - 1;
-    P.knock(both(rect(x, m, s, 2.5), rect(x + s * 0.5 - 1, y, 2.5, th / 2), rect(x + s * 0.25 - 1, m, 2.5, th / 2), rect(x + s * 0.75 - 1, m, 2.5, th / 2)));
+    P.ink(rrect(x, y, s, s - f, RAD), "c", TONE.wallTop);
+    P.ink(rrect(x, y + s - f, s, f, RAD), "c");
+  }
+  function shoreline(P, st) {
+    if (st.dark <= 0 || st.dark > 3) return;
+    const d = st.dark, x = L2.BX + d * CELL, y = L2.BY + d * CELL, w = (W - 2 * d) * CELL, t = 5;
+    P.ink(both(rect(x - t, y - t, w + 2 * t, w + 2 * t), rect(x, y, w, w)), "c", 1, "evenodd");
   }
   function bakeStatic(st) {
     const P = boardPen;
@@ -1493,33 +1592,42 @@
         P.ink(rect(L2.BX + i * CELL, L2.BY + j * CELL, CELL, CELL), "c", tone);
       }
     }
-    if (st.dark > 0) waves(P, (i, j) => isDark(st, i, j), "rc", 0);
+    if (st.dark > 0) {
+      waves(P, (i, j) => isDark(st, i, j), "c", 0, SUNK_ROWS, 2.5);
+      if (cellsAny((i, j) => !isDark(st, i, j))) shoreline(P, st);
+    }
     P.ink(rect(L2.BX, L2.BY + BOARD, BOARD, BOARD_FACE), "c");
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (st.walls[j * W + i]) wallAt(P, i, j, "shadow");
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (st.walls[j * W + i]) wallAt(P, i, j, "body");
     endStatic();
   }
+  var SUNK_ROWS = [30, 62];
+  var cellsAny = (test) => {
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (test(i, j)) return true;
+    return false;
+  };
   var wallIds = /* @__PURE__ */ new WeakMap();
   var wallSeq = 0;
   function ensureStatic(st) {
     if (!wallIds.has(st.walls)) wallIds.set(st.walls, ++wallSeq);
     const key = `${layoutVersion}|${wallIds.get(st.walls)}|${st.dark}`;
-    if (key === staticKey) return;
+    if (key === staticKey) return false;
     staticKey = key;
     bakeStatic(st);
+    return true;
   }
-  function threatCell(P, t, pose2) {
-    const x = L2.BX + t.x * CELL, y = L2.BY + t.y * CELL, k = THREAT_CORNER;
+  function threatCell(P, t, clock) {
+    const x = L2.BX + t.x * CELL, y = L2.BY + t.y * CELL, k = THREAT_CORNER + clock.corner;
     if (t.kind === "hit") {
       P.knock(rect(x, y, CELL, CELL), 0, "c");
-      P.ink(rect(x, y, CELL, CELL), "r", (TONE.threat + TONE.threatPulse * pose2) * t.tone);
+      P.ink(rect(x, y, CELL, CELL), "r", (TONE.threat + clock.threat) * t.tone);
     }
     if (t.tone < 0.5) return;
     for (const [px, py, sx, sy] of [[x, y, 1, 1], [x + CELL, y, -1, 1], [x, y + CELL, 1, -1], [x + CELL, y + CELL, -1, -1]]) {
       P.ink(poly([[px, py], [px + sx * k, py], [px, py + sy * k]]), "r");
     }
   }
-  function rayBand(P, ray, pose2) {
+  function rayBand(P, ray, clock) {
     const first = ray.cells[0], last2 = ray.cells[ray.cells.length - 1];
     if (!first) return;
     const horiz = ray.dir === "L" || ray.dir === "R";
@@ -1533,7 +1641,7 @@
       return;
     }
     const sign = ray.dir === "R" || ray.dir === "D" ? 1 : -1;
-    const off = sign * pose2 * RAY.period * 0.5;
+    const off = sign * clock.ray;
     P.each("r", (c) => {
       c.save();
       c.beginPath();
@@ -1564,15 +1672,17 @@
   var prismTri = (k) => poly(sc([[-0.14, -0.25], [0.3, 0], [-0.14, 0.25]], k));
   function prismMark(P, p) {
     const [dx, dy] = DIRS[p.d];
-    P.push(X(p.x), Y(p.y), Math.atan2(dy, dx));
+    const core = p.hot ? 0.42 : p.core || 0.6;
+    if (p.corner) P.push(X(p.x) - 0.27 * u, Y(p.y) - 0.27 * u, Math.atan2(dy, dx), 0.52, 0.52);
+    else P.push(X(p.x), Y(p.y), Math.atan2(dy, dx));
     P.knock(rect(-0.14 * u - 4, -0.4 * u, 8, 0.8 * u), P.halo);
     P.ink(rect(-0.14 * u - 3, -0.4 * u, 6, 0.8 * u), "y");
-    P.knock(prismTri(1), P.halo);
-    P.ink(both(prismTri(1), prismTri(p.hot ? 0.42 : 0.6)), "rc", 1, "evenodd");
-    P.ink(prismTri(p.hot ? 0.42 : 0.6), "y");
+    P.knock(prismTri(1), p.corner ? P.halo * 2 : P.halo);
+    P.ink(both(prismTri(1), prismTri(core)), "rc", 1, "evenodd");
+    P.ink(prismTri(core), "y");
     P.pop();
   }
-  function dashPreview(P, pv, player, pose2) {
+  function dashPreview(P, pv, player, clock) {
     const n = pv.cells.length;
     if (!n) return;
     pv.segs.forEach((sg, si) => {
@@ -1581,12 +1691,17 @@
       const lastSeg = si === pv.segs.length - 1;
       const a0 = si === 0 ? 0.27 * u : -4, a1 = sg.len * u - (lastSeg ? 0.24 * u : -4);
       P.push(X(sg.from[0]), Y(sg.from[1]), Math.atan2(dy, dx));
-      if (a1 > a0) P.ink(rect(a0, -4, a1 - a0, 8), "y");
+      if (a1 > a0) {
+        P.knock(rect(a0, -6.5, a1 - a0, 13), 0, "rc");
+        P.ink(rect(a0, -4, a1 - a0, 8), "y");
+      }
       for (let i = 1; i <= sg.len; i++) {
         const ci = sg.first + i - 1;
         if (ci === n - 1 || pv.occupied[ci]) continue;
         if (pv.hot.some((h) => h[0] === pv.cells[ci][0] && h[1] === pv.cells[ci][1])) continue;
-        P.ink(poly([[i * u - 8, -12], [i * u + 10, 0], [i * u - 8, 12]]), "rc");
+        const tri = poly([[i * u - 10, -15], [i * u + 13, 0], [i * u - 10, 15]]);
+        P.knock(tri, 3.5);
+        P.ink(tri, "rc");
       }
       P.pop();
     });
@@ -1594,7 +1709,7 @@
     if (pv.blocked) {
       const [ex, ey] = DIRS[pv.endDir];
       P.push(X(end[0]), Y(end[1]), Math.atan2(ey, ex));
-      P.ink(rect(0.5 * u - 4 - 3 * pose2, -0.36 * u, 7, 0.72 * u), "r");
+      P.ink(rect(0.5 * u - 4 - 3 * clock.block, -0.36 * u, 7, 0.72 * u), "r");
       P.pop();
     }
     P.push(X(end[0]), Y(end[1]));
@@ -1602,29 +1717,35 @@
     P.ink(both(rhombus(1), rhombus(0.64)), "rc", 1, "evenodd");
     P.pop();
   }
-  function drawBoard(v, ui) {
+  var NO_CLOCK = { threat: 0, corner: 0, ray: 0, wave: 0, block: 0 };
+  var scrapTri = (k) => poly(sc([[-1, -0.55], [1, 0], [-0.45, 0.8]], k));
+  function drawBoard(v, ui, only) {
     const P = boardPen;
-    const pose2 = v.pose || 0;
-    if (v.warnRing >= 0) waves(P, (i, j) => ring(i, j) === v.warnRing && !v.statics.walls[j * W + i], "r", pose2 * Math.PI);
+    const clock = v.clock || NO_CLOCK;
+    const at = (x, y) => !only || only.has(Math.round(y) * W + Math.round(x));
+    const anyAt = (cells) => !only || cells.some((c) => only.has(c[1] * W + c[0]));
+    if (v.warnRing >= 0) waves(P, (i, j) => ring(i, j) === v.warnRing && !v.statics.walls[j * W + i] && at(i, j), "r", clock.wave);
     if (v.flood) {
       const p = steps(v.flood.p, 3);
       P.ink(cellsPath((i, j) => ring(i, j) === v.flood.ring), "c", TONE.sunk * p);
-      waves(P, (i, j) => ring(i, j) === v.flood.ring, v.flood.p > 0.5 ? "rc" : "r", 0);
+      if (v.flood.p > 0.5) waves(P, (i, j) => ring(i, j) === v.flood.ring, "c", 0, SUNK_ROWS, 2.5);
+      else waves(P, (i, j) => ring(i, j) === v.flood.ring, "r", clock.wave);
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (v.statics.walls[j * W + i] && ring(i, j) === v.flood.ring) {
         wallAt(P, i, j, "shadow");
         wallAt(P, i, j, "body");
       }
     }
     const pl = v.player;
-    for (const t of v.threats) threatCell(P, t, pose2);
-    for (const r of v.rays) rayBand(P, r, pose2);
-    if (pl && !pl.fast) {
-      const r = (0.44 + 0.02 * pose2) * u;
+    for (const t of v.threats) if (at(t.x, t.y)) threatCell(P, t, clock);
+    for (const r of v.rays) if (anyAt(r.cells)) rayBand(P, r, clock);
+    const plOn = pl && at(pl.x, pl.y);
+    if (plOn && !pl.fast && !pl.dead) {
+      const r = (pl.pool === void 0 ? 0.44 : pl.pool) * u;
       P.knock(circ(X(pl.x), Y(pl.y), r));
       P.ink(circ(X(pl.x), Y(pl.y), r), "y", TONE.pool);
     }
-    for (const p of v.prisms || []) prismMark(P, p);
-    if (v.preview && pl) dashPreview(P, v.preview, pl, pose2);
+    for (const p of v.prisms || []) if (!p.corner && at(p.x, p.y)) prismMark(P, p);
+    if (v.preview && pl && (anyAt(v.preview.cells) || plOn)) dashPreview(P, v.preview, pl, clock);
     for (const g of v.ghosts) {
       P.push(X(g.x), Y(g.y), g.ang, 1.3, 0.78);
       P.ink(rhombus(1), "y", g.tone);
@@ -1639,20 +1760,28 @@
         P.pop();
       }
     }
-    for (const s of v.shards) if (!s.falling) {
+    for (const s of v.shards) if (!s.falling && at(s.x, s.y)) {
       P.push(X(s.x) + SHADOW[0] * 0.6, Y(s.y) + SHADOW[1] * 0.6, s.rot);
       P.ink(shardQuad(1.35), "c", SHADOW_TONE);
       P.pop();
     }
-    for (const e of v.enemies) shadow(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
-    if (pl) shadow(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    for (const e of v.enemies) if (at(e.x, e.y)) shadow(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
+    if (plOn && !pl.dead) shadow(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
     for (const s of v.shards) {
+      if (!at(s.x, s.y)) continue;
       if (s.impact !== void 0) stampMark(P, s);
       body(P, SHARD, X(s.x), Y(s.y), s.rot, 1.35 * (s.k || 1), {});
     }
-    for (const e of v.enemies) body(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
+    for (const e of v.enemies) if (at(e.x, e.y)) body(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
     for (const d of v.dying) dying(P, d);
-    if (pl) body(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    for (const sc0 of v.scraps || []) {
+      P.push(X(sc0.x), Y(sc0.y), sc0.rot);
+      P.knock(scrapTri(sc0.k), 1.5);
+      P.ink(scrapTri(sc0.k), sc0.ink, sc0.tone);
+      P.pop();
+    }
+    if (plOn) body(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    for (const p of v.prisms || []) if (p.corner && at(p.x, p.y)) prismMark(P, p);
     if (v.banner) banner(P, v, ui);
     if (v.help) helpPage(P, ui);
   }
@@ -1672,6 +1801,13 @@
     }
   }
   function dying(P, d) {
+    if (d.still) {
+      P.push(X(d.x), Y(d.y), d.ang);
+      P.knock(DEF[d.type].sil(1, {}), P.halo);
+      DEF[d.type].paint(P, 1, { tone: d.tone, solid: true });
+      P.pop();
+      return;
+    }
     const eo = E.outQuart(d.e), tone = 1 - steps(E.inQuad(d.e), 5) * 0.96;
     const horiz = d.axis === "h";
     for (const side of [-1, 1]) {
@@ -1694,14 +1830,19 @@
   }
   function banner(P, v, ui) {
     const top = bannerTop(v), h = 2 * CELL, won = v.banner.kind === "won", T = L2.ts;
-    P.knock(rect(L2.BX - PAD, top, BOARD + PAD * 2, h));
-    P.ink(rect(L2.BX, top, BOARD, 7), won ? "c" : "r");
-    P.ink(rect(L2.BX, top + h - 7, BOARD, 7), won ? "c" : "r");
-    const k = 1 + 0.35 * (1 - v.banner.p);
+    const w = v.banner.w === void 0 ? 1 : v.banner.w, full = BOARD + PAD * 2;
+    if (w <= 0) return;
+    P.knock(rect(L2.BX - PAD, top, full * w, h));
+    const bw = Math.max(0, Math.min(BOARD, full * w - PAD));
+    P.ink(rect(L2.BX, top, bw, 7), won ? "c" : "r");
+    P.ink(rect(L2.BX, top + h - 7, bw, 7), won ? "c" : "r");
+    if (w < 1 || v.banner.p <= 0) return;
+    const k = 1 + 0.5 * (1 - v.banner.p);
     const tpx = Math.min(ty("title"), 52);
     P.push(L2.BX + BOARD / 2, top + (T > 1 ? 70 : 76), 0, k, k);
     P.text(won ? "\u901A\u95DC" : "\u5931\u6557", 0, 0, font(tpx), "rc", "center");
     P.pop();
+    if (v.banner.p < 1) return;
     const y1 = T > 1 ? top + 82 + ty("msg") : top + 114;
     say(v.banner.line, L2.BX + BOARD / 2, y1, ty("msg"), "center");
     say(ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86" : "R \u6216\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86", L2.BX + BOARD / 2, T > 1 ? y1 + 10 + ty("label") : top + 144, ty("label"), "center");
@@ -1809,15 +1950,15 @@
       else if (r.kind === "K") body(P, SHARD, cx, cy, 0.25, 1.1, {});
       else if (r.kind === "D") {
         P.ink(rect(cx - 24, cy - 20, 48, 40), "c", TONE.sunk);
-        P.each("rc", (c, key) => {
+        P.each("c", (c, key) => {
           c.save();
           c.beginPath();
           c.rect(cx - 24, cy - 20, 48, 40);
           c.clip();
           c.strokeStyle = INK[key];
-          c.lineWidth = WAVE.line;
+          c.lineWidth = 2.5;
           c.beginPath();
-          for (const dy of [-10, 2, 14]) for (let x = -24; x <= 24; x += 4) {
+          for (const dy of [-8, 10]) for (let x = -24; x <= 24; x += 4) {
             const yy = cy + dy + WAVE.amp * Math.sin(x / WAVE.len * TAU);
             if (x === -24) c.moveTo(cx + x, yy);
             else c.lineTo(cx + x, yy);
@@ -1832,7 +1973,7 @@
         P.ink(both(prismTri(1), prismTri(0.6)), "rc", 1, "evenodd");
         P.ink(prismTri(0.6), "y");
         P.pop();
-      } else body(P, DEF[r.kind], cx, cy, 0, k, { open: 1 });
+      } else body(P, DEF[r.kind], cx, cy, 0, k, { open: 0.6 });
       r.ls.forEach((ln, i) => say(ln, x0 + 92, cy - (r.ls.length - 1) * plan.lh / 2 + plan.hp * 0.36 + i * plan.lh, plan.hp));
       y += r.h + plan.gap;
     }
@@ -1939,17 +2080,29 @@
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
   var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false };
-  function render(v, ui) {
+  var DIRTY_PAD = 12;
+  var DIRTY_MAX = 24;
+  function render(v, ui, cells) {
     ui = ui || NO_UI;
     texts = [];
-    ensureStatic(v.statics);
-    beginFrame();
-    drawHud(v, ui);
-    drawBoard(v, ui);
-    composeBoard(v.kick);
+    const rebaked = ensureStatic(v.statics);
+    let rects = null, only = null;
+    if (cells && !rebaked && cells.length <= DIRTY_MAX && !v.banner && !v.help && !v.kick && !v.plates && hudCached(hudKeyOf(v, ui))) {
+      rects = cells.map((c) => [L2.BX + c[0] * CELL - DIRTY_PAD, L2.BY + c[1] * CELL - DIRTY_PAD, CELL + DIRTY_PAD * 2, CELL + DIRTY_PAD * 2]);
+      only = /* @__PURE__ */ new Set();
+      for (const c of cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const x = c[0] + dx, y = c[1] + dy;
+        if (x >= 0 && y >= 0 && x < W && y < H) only.add(y * W + x);
+      }
+    }
+    beginFrame(hudKeyOf(v, ui), () => drawHud(v, ui), rects);
+    drawBoard(v, ui, only);
+    composeBoard(v.kick, v.plates);
     for (const [txt, x, y, px, align] of texts) label(txt, x, y, font(px), align, KEY);
-    if (v.wipe) wipe(v.wipe, E.inQuad);
+    endFrame();
+    return rects ? rects.length : -1;
   }
+  var hudKeyOf = (v, ui) => JSON.stringify([layoutVersion, v.hud, v.message, ui]);
   var boardRect = () => ({ x: L2.BX, y: L2.BY, w: BOARD, h: BOARD });
   var buttonRects = () => ({
     wait: L2.btn.wait || null,
@@ -1997,8 +2150,17 @@
   }
 
   // src/anim.js
+  var TAU2 = Math.PI * 2;
   var angOf = (d) => Math.atan2(d[1], d[0]);
   var dirTo = (x0, y0, x1, y1) => Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? [Math.sign(x1 - x0) || 1, 0] : [0, Math.sign(y1 - y0) || 1];
+  var frac = (v) => v - Math.floor(v);
+  var phaseOf = (a, b) => frac(Math.sin(a * 12.9898 + b * 78.233 + 1.7) * 43758.5453);
+  var angLerp = (a0, a1, p) => {
+    let d = (a1 - a0) % TAU2;
+    if (d > Math.PI) d -= TAU2;
+    if (d < -Math.PI) d += TAU2;
+    return a0 + d * p;
+  };
   function enemyAng(s, e) {
     if (e.type === "S") return angOf(DIRS[e.face || "R"]);
     if (e.intent && e.intent.k === "fire") return angOf(DIRS[e.intent.dir]);
@@ -2019,8 +2181,21 @@
   }
   var raysOf = (s) => s.enemies.filter((e) => e.intent && e.intent.k === "fire").map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
   var hudOf = (s) => ({ floor: s.floor, turn: s.turn, hp: s.hp, energy: s.energy, cd: tideCountdown(s), dark: s.dark, tide: s.t0 > 0, tideFull: s.tideFull, seed: s.seed });
-  var prismsOf = (s, pv) => (s.prisms || []).map((p) => ({ x: p.x, y: p.y, d: p.d, hot: !!pv && pv.hot.some((h) => h[0] === p.x && h[1] === p.y) }));
-  var bannerOf = (s, p) => s.status === "playing" ? null : { kind: s.status, p, line: s.status === "won" ? `\u5171 ${s.turn} \u56DE\u5408\uFF0C\u6E05\u5B8C 5 \u5C64` : deathText(s) };
+  var occupied = (s, x, y) => s.px === x && s.py === y || !!enemyAt(s, x, y) || s.shards.some((c) => c.x === x && c.y === y);
+  var prismsOf = (s, pv, time) => (s.prisms || []).map((p) => ({
+    x: p.x,
+    y: p.y,
+    d: p.d,
+    corner: occupied(s, p.x, p.y),
+    hot: !!pv && pv.hot.some((h) => h[0] === p.x && h[1] === p.y),
+    core: 0.6 + 0.05 * Math.round(0.5 + 0.5 * Math.sin(TAU2 * (qt(time || 0, 0.3) / 1.8 + phaseOf(p.x, p.y))))
+  }));
+  var bannerOf = (s, p, w) => s.status === "playing" ? null : { kind: s.status, p, w, line: s.status === "won" ? `\u5171 ${s.turn} \u56DE\u5408\uFF0C\u6E05\u5B8C 5 \u5C64` : deathText(s) };
+  var qt = (time, step2, ph) => Math.floor(time / step2 + (ph || 0)) * step2;
+  function clockOf(time) {
+    const lv = Math.round((0.5 + 0.5 * Math.sin(TAU2 * qt(time, 0.2) / 1.6)) * 2);
+    return { threat: 0.05 * lv, corner: 1.5 * lv, ray: qt(time, 0.2, 0.5) * 22 % RAY.period, wave: qt(time, 0.3, 0.3) * 2.2, block: lv > 0 ? 1 : 0 };
+  }
   function previewOf(s, dir) {
     const path = dashPath(s, dir);
     const segs = [];
@@ -2043,30 +2218,135 @@
       kills: path.kills.map((e) => e.id)
     };
   }
+  function idleEnemy(s, e, time, k, marked) {
+    const ang = enemyAng(s, e), ph = phaseOf(e.id, 3);
+    const v = { type: e.type, x: e.x, y: e.y, ang, open: 0, marked };
+    if (!k) return v;
+    if (e.type === "C") {
+      const q = frac(qt(time, 0.2, ph) / 1.4 + ph);
+      const open = q < 0.5 ? 0.8 * E.inOutSine(q / 0.5) : q < 0.6 ? 0.8 * (1 - (q - 0.5) / 0.1) : 0;
+      v.open = open * k;
+      v.x += Math.cos(ang) * 0.035 * open * k;
+      v.y += Math.sin(ang) * 0.035 * open * k;
+    } else if (e.type === "S") {
+      v.bob = Math.sin(TAU2 * (qt(time, 0.4, ph) / 2 + ph)) * k;
+      v.blink = frac(time / 3.2 + ph) < 0.07;
+    } else if (e.intent && e.intent.k === "fire") {
+      v.recoil = (-0.03 + 0.012 * (Math.floor(time / 0.4 + ph * 7) % 2)) * k;
+    } else v.recoil = 0.012 * Math.sin(TAU2 * (qt(time, 0.4, ph) / 2.6 + ph)) * k;
+    return v;
+  }
   function idleView(s, o) {
-    const pose2 = o.pose || 0;
-    const preview = o.previewDir && s.status === "playing" ? previewOf(s, o.previewDir) : null;
-    return {
+    const time = o.time || 0, k = time ? o.ease === void 0 ? 1 : o.ease : 0;
+    const playing = s.status === "playing";
+    const preview = o.previewDir && playing ? previewOf(s, o.previewDir) : null;
+    const tp = qt(time, 0.4);
+    const br = Math.sin(TAU2 * tp / 2.4) * k, flick = k && frac(time / 3.8) < 0.06 ? 0.07 : 0;
+    const threats = playing ? threatsOf(s, 1) : [], rays = playing ? raysOf(s) : [];
+    const warnRing = tideCountdown(s) === 1 && playing ? s.dark : -1;
+    const v = {
       statics: s,
-      pose: pose2,
-      warnRing: tideCountdown(s) === 1 && s.status === "playing" ? s.dark : -1,
+      clock: clockOf(time),
+      warnRing,
       flood: null,
-      threats: s.status === "playing" ? threatsOf(s, 1) : [],
-      rays: s.status === "playing" ? raysOf(s) : [],
-      player: { x: s.px, y: s.py, sx: 1, sy: 1 + 0.03 * pose2, core: 0.45 + 0.08 * pose2 },
-      enemies: s.enemies.map((e) => ({ type: e.type, x: e.x, y: e.y, ang: enemyAng(s, e), open: pose2, marked: !!preview && preview.kills.includes(e.id) })),
+      threats,
+      rays,
+      player: { x: s.px, y: s.py, sx: 1 - 0.012 * br, sy: 1 + 0.025 * br, core: 0.47 + 0.05 * Math.sin(TAU2 * tp / 2.4 + 0.9) * k - flick, pool: 0.44 + 0.012 * br, dead: s.status === "lost" },
+      enemies: s.enemies.map((e) => idleEnemy(s, e, time, k, !!preview && preview.kills.includes(e.id))),
       dying: [],
       ghosts: [],
       cut: null,
-      shards: s.shards.map((c) => ({ x: c.x, y: c.y, rot: 0.25 })),
+      scraps: [],
+      shards: s.shards.map((c) => ({ x: c.x, y: c.y, rot: 0.25 + 0.07 * Math.sin(TAU2 * (qt(time, 0.4, phaseOf(c.y, c.x)) / 2.8 + phaseOf(c.x, c.y))) * k })),
       preview,
       kick: null,
-      prisms: prismsOf(s, preview),
+      plates: null,
+      prisms: prismsOf(s, preview, time),
       hud: hudOf(s),
-      banner: bannerOf(s, 1),
+      banner: bannerOf(s, 1, 1),
       help: !!o.help,
-      message: o.message,
-      wipe: 0
+      message: o.message
+    };
+    if (playing && time) {
+      const sig = /* @__PURE__ */ new Map();
+      const add = (x, y, ...vals) => {
+        x = Math.round(x);
+        y = Math.round(y);
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        const i = y * W + x;
+        sig.set(i, (sig.get(i) || "") + vals.map((n) => typeof n === "number" ? n.toFixed(3) : n).join(",") + ";");
+      };
+      const p = v.player;
+      add(s.px, s.py, p.sx, p.sy, p.core, p.pool);
+      s.enemies.forEach((e, i) => {
+        const q = v.enemies[i];
+        add(e.x, e.y, q.x, q.y, q.open || 0, q.bob || 0, q.blink ? 1 : 0, q.recoil || 0);
+      });
+      for (const c of v.shards) add(c.x, c.y, c.rot);
+      for (const q of v.prisms) add(q.x, q.y, q.core);
+      for (const t of threats) add(t.x, t.y, v.clock.threat);
+      for (const r of rays) for (const c of r.cells) add(c[0], c[1], v.clock.ray);
+      if (warnRing >= 0) {
+        for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (ring(i, j) === warnRing) add(i, j, v.clock.wave);
+      }
+      if (preview && preview.blocked) {
+        const c = preview.cells[preview.cells.length - 1];
+        add(c[0], c[1], v.clock.block);
+        const d = DIRS[preview.endDir];
+        add(c[0] + d[0], c[1] + d[1], v.clock.block);
+      }
+      v.sig = sig;
+    }
+    return v;
+  }
+  var ORDER_IN = { y: 0, r: 0.22, c: 0.44 };
+  var ORDER_OUT = { c: 0, r: 0.22, y: 0.44 };
+  function platesAt(p, out) {
+    const pl = {};
+    for (const k of "rcy") {
+      const q = clamp01((p * 1.44 - (out ? ORDER_OUT : ORDER_IN)[k]) / 1);
+      pl[k] = out ? { show: 1 - E.inQuad(q), keep: "bottom" } : { show: E.outQuad(q), keep: "top" };
+    }
+    return pl;
+  }
+  var kickOf = (impulses, rt) => {
+    let c = [0, 0], r = [0, 0], y = [0, 0], any = false;
+    for (const im of impulses) {
+      const k = rt - im.t;
+      if (k < 0) continue;
+      if (im.tide) {
+        const w2 = Math.exp(-KICK.tideDecay * k);
+        if (w2 < 0.03) continue;
+        c[1] += KICK.tide * w2;
+        any = true;
+        continue;
+      }
+      const w = Math.exp(-KICK.decay * k) * Math.cos(KICK.freq * k);
+      if (Math.abs(w) < 0.01) continue;
+      const f = im.wide ? 1 : 1 / 3;
+      c[0] += im.v[0] * w;
+      c[1] += im.v[1] * w;
+      r[0] -= im.v[0] * w * f;
+      r[1] -= im.v[1] * w * f;
+      y[0] += im.v[0] * w / 2;
+      y[1] += im.v[1] * w / 2;
+      any = true;
+    }
+    return any ? { c, r, y } : null;
+  };
+  function introAnim(s) {
+    const dur = TIME.intro, imp = [{ t: dur * 0.92, v: [0, KICK.stamp] }];
+    return {
+      dur,
+      skipAt: 0,
+      cues: [],
+      view(t, o) {
+        const v = idleView(s, Object.assign({}, o, { time: 0 }));
+        v.clock = clockOf(o.time || 0);
+        if (t < dur * 0.92) v.plates = platesAt(ramp(t, 0, dur * 0.92), false);
+        v.kick = kickOf(imp, t);
+        return v;
+      }
     };
   }
   function turnAnim(a, b, action) {
@@ -2081,7 +2361,10 @@
     const posAt = (c) => {
       if (c <= 0) return [a.px + d[0] * c, a.py + d[1] * c];
       const i = Math.floor(c);
-      if (i >= n) return cells[n - 1];
+      if (i >= n) {
+        const l = cells[n - 1], dl = dirAt(n - 1);
+        return [l[0] + dl[0] * (c - n), l[1] + dl[1] * (c - n)];
+      }
       const p0 = i === 0 ? [a.px, a.py] : cells[i - 1], p1 = cells[i], f = c - i;
       return [p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f];
     };
@@ -2096,126 +2379,242 @@
     const tideEv = ev.find((e) => e.type === "tide");
     const charge = ev.some((e) => e.type === "charge");
     const TE = dash ? TIME.dashAnt + TIME.dashSlide : walk ? TIME.walk : TIME.wait;
-    const passTime = (x, y) => {
-      if (!dash) return TE * 0.6;
-      const i = cells.findIndex((c) => c[0] === x && c[1] === y);
-      return TIME.dashAnt + TIME.dashSlide * ((i + 1) / n);
-    };
+    const cellTime = (i) => TIME.dashAnt + TIME.dashSlide * E.slideInv((i + 1) / n);
+    const passTime = (x, y) => dash ? cellTime(cells.findIndex((c) => c[0] === x && c[1] === y)) : TE * 0.6;
     const killed = kills.map((k) => {
       const e = a.enemies.find((q) => q.x === k.x && q.y === k.y);
       return { e, t: passTime(k.x, k.y), ang: enemyAng(a, e), d: dirOfCell(k.x, k.y) };
     });
     const picked = ev.filter((e) => e.type === "shard").map((e) => ({ x: e.x, y: e.y, t: passTime(e.x, e.y) }));
     const enemyPhase = !floorEv && !won && !b.chaining;
+    const movers = enemyPhase ? a.enemies.filter((e) => !killed.some((k) => k.e === e) && b.enemies.some((q) => q.id === e.id)) : [];
+    const startOf = (e) => TE + Math.max(0, movers.indexOf(e)) % 3 * TIME.enemyStagger;
+    const attackers = movers.filter((e) => e.type !== "T" && e.intent.k === "move" && e.intent.x === b.px && e.intent.y === b.py);
+    const tFire = TE + TIME.fireWind;
     const tT = TE + TIME.tideDelay;
-    const hurts = ev.filter((e) => e.type === "hurt").map((e) => ({ by: e.by, t: e.by === "D" ? tideEv ? tT + TIME.tide * 0.7 : TE + TIME.enemy * 0.8 : TE + TIME.enemyHit }));
+    const used = [];
+    const hurts = ev.filter((e) => e.type === "hurt").map((e) => {
+      if (e.by === "D") return { by: "D", t: tideEv ? tT + TIME.tide * 0.7 : TE + TIME.enemy * 0.8, d: [0, 1] };
+      if (e.by === "T") {
+        const g = movers.find((q) => q.type === "T" && q.intent.k === "fire" && q.intent.cells.some((c) => c[0] === b.px && c[1] === b.py));
+        return { by: "T", t: tFire + 0.02, d: g ? DIRS[g.intent.dir] : [1, 0] };
+      }
+      const at = attackers.find((q) => q.type === e.by && !used.includes(q)) || attackers.find((q) => !used.includes(q));
+      if (at) used.push(at);
+      return { by: e.by, t: (at ? startOf(at) : TE) + TIME.enemyMove * TIME.enemyHit, d: at ? dirTo(at.x, at.y, b.px, b.py) : [1, 0] };
+    });
     let endB = TE + TIME.enemy;
     if (tideEv) endB = Math.max(endB, tT + TIME.tide);
     const tPop = endB;
-    let dur;
-    if (floorEv) dur = TE + TIME.wipeHalf * 2;
-    else if (won) dur = TE + 0.24;
-    else if (b.chaining) dur = Math.max(TE + 0.24, ...killed.map((k) => k.t + TIME.killSplit));
-    else dur = Math.max(endB + TIME.intentPop, ...killed.map((k) => k.t + TIME.killSplit)) + (lost ? 0.1 : 0);
+    const lastKill = Math.max(0, ...killed.map((k) => k.t));
+    const FLOOR_HOLD = 0.14;
+    const tOut = Math.max(TE, lastKill + FLOOR_HOLD), tIn = tOut + TIME.floorOut;
+    const tBan = won ? Math.max(TE, lastKill + FLOOR_HOLD) : Math.max(endB, ...hurts.map((h) => h.t + 0.16));
+    let dur, tailAt, skipAt;
+    if (floorEv) {
+      dur = tIn + TIME.floorIn;
+      skipAt = tOut;
+    } else if (won || lost) {
+      dur = tBan + TIME.banner + 0.08;
+      skipAt = tBan;
+    } else if (b.chaining) {
+      tailAt = TE + 0.08;
+      dur = Math.max(TE + TIME.dashSettle, ...killed.map((k) => k.t + TIME.scraps));
+    } else {
+      tailAt = tPop + TIME.intentPop;
+      dur = Math.max(tailAt, TE + (dash ? TIME.dashSettle : 0.08), ...killed.map((k) => k.t + TIME.scraps));
+    }
+    const stops = [...new Set(hurts.map((h) => h.t))].sort((p, q) => p - q);
+    const HS = TIME.hurtStop;
+    const toTl = (rt) => {
+      let t = rt;
+      for (const s of stops) {
+        if (t <= s) break;
+        t = Math.max(s, t - HS);
+      }
+      return t;
+    };
+    const toRt = (t) => t + HS * stops.filter((s) => s < t).length;
     const impulses = [];
-    for (const k of killed) impulses.push({ t: k.t, v: [k.d[0] * KICK.kill, k.d[1] * KICK.kill] });
-    for (const k of killed) impulses.push({ t: k.t + TIME.stampDelay + TIME.stampDrop, v: [0, KICK.stamp] });
-    for (const h of hurts) impulses.push({ t: h.t, v: h.by === "D" ? [0, KICK.hurt] : [KICK.hurt * 0.7, KICK.hurt * 0.7] });
-    const attackers = enemyPhase ? a.enemies.filter((e) => e.type !== "T" && e.intent.k === "move" && e.intent.x === b.px && e.intent.y === b.py && b.enemies.some((q) => q.id === e.id)) : [];
-    function view(t, o) {
-      if (floorEv && t >= TE + TIME.wipeHalf) {
-        const v = idleView(b, o);
-        v.wipe = 1 - ramp(t, TE + TIME.wipeHalf, dur);
+    for (const k of killed) impulses.push({ t: toRt(k.t), v: [k.d[0] * KICK.kill, k.d[1] * KICK.kill] });
+    for (const k of killed) impulses.push({ t: toRt(k.t + TIME.stampDelay + TIME.stampDrop), v: [0, KICK.stamp] });
+    for (const h of hurts) impulses.push(h.by === "D" ? { t: toRt(h.t), tide: true } : { t: toRt(h.t), v: [h.d[0] * KICK.hurt, h.d[1] * KICK.hurt], wide: true });
+    if (floorEv) impulses.push({ t: toRt(tIn + TIME.floorIn * 0.92), v: [0, KICK.stamp] });
+    if (won || lost) impulses.push({ t: toRt(tBan + TIME.banner), v: [0, KICK.stamp * 1.6] });
+    const scrapSet = killed.map((k) => {
+      const base = angOf(k.d), list = [];
+      for (let i = 0; i < 6; i++) {
+        const r1 = phaseOf(k.e.x * 7 + i, k.e.y * 13 + 1), r2 = phaseOf(k.e.x * 3 + i * 5, k.e.y + 9), r3 = phaseOf(i, k.e.x + k.e.y * 7);
+        const ang = base + (r1 - 0.5) * 2.2, dist = 0.32 + 0.5 * r2;
+        list.push({ dx: Math.cos(ang) * dist, dy: Math.sin(ang) * dist, rot: r3 * TAU2, spin: (r1 - 0.5) * 7, k: 0.05 + 0.035 * r2, ink: i % 3 === 0 ? "c" : i % 3 === 1 ? "r" : "rc" });
+      }
+      return { k, list };
+    });
+    function view(rt, o) {
+      const t = toTl(rt);
+      if (floorEv && t >= tIn) {
+        const v = idleView(b, Object.assign({}, o, { time: 0 }));
+        v.clock = clockOf(o.time || 0);
+        if (t < tIn + TIME.floorIn * 0.92) v.plates = platesAt(ramp(t, tIn, tIn + TIME.floorIn * 0.92), false);
+        v.kick = kickOf(impulses, rt);
         return v;
       }
-      const pl = { x: a.px, y: a.py, sx: 1, sy: 1, core: 0.48 };
+      const pl = { x: a.px, y: a.py, sx: 1, sy: 1, core: 0.48, pool: 0.44 };
       let ghosts = [], cut = null;
+      let dc = d;
+      const along = (k, q) => {
+        pl.sx = dc[0] ? k : q;
+        pl.sy = dc[1] ? k : q;
+      };
       if (walk) {
-        const p = E.outQuart(ramp(t, 0, TIME.walk));
+        const r = ramp(t, 0, TIME.walk), p = E.inOutSine(r);
         pl.x = a.px + d[0] * p;
         pl.y = a.py + d[1] * p;
-        const st = 0.16 * Math.sin(Math.PI * ramp(t, 0, TIME.walk));
-        pl.sx = 1 + (d[0] ? st : -st * 0.5);
-        pl.sy = 1 + (d[1] ? st : -st * 0.5);
+        pl.lift = 0.8 * E.hop(r);
+        const land = 1 - E.outBack(ramp(t, TIME.walk, TIME.walk + 0.1));
+        if (r < 1) along(1 + 0.12 * E.hop(r), 1 - 0.05 * E.hop(r));
+        else along(1 - 0.12 * land, 1 + 0.1 * land);
       } else if (dash) {
-        let dc = d;
-        const along = (k, q) => {
-          pl.sx = dc[0] ? k : q;
-          pl.sy = dc[1] ? k : q;
-        };
         let c;
         if (t < TIME.dashAnt) {
           const p = E.outQuad(ramp(t, 0, TIME.dashAnt));
-          c = -0.09 * p;
-          along(1 - 0.24 * p, 1 + 0.16 * p);
+          c = -0.12 * p;
+          along(1 - 0.28 * p, 1 + 0.2 * p);
           pl.core = 0.48 + 0.2 * p;
         } else if (t < TE) {
-          c = n * ramp(t, TIME.dashAnt, TE);
-          dc = dirAt(c);
-          along(1.7, 0.62);
+          const p = ramp(t, TIME.dashAnt, TE);
+          c = n * E.slide(p);
+          dc = dirAt(Math.min(c, n - 1e-3));
+          const st = E.outQuad(Math.min(1, p * 2.5));
+          along(1 + 0.75 * st, 1 - 0.4 * st);
           pl.core = 0.62;
           pl.fast = true;
         } else {
-          c = n;
+          const q = ramp(t, TE, TE + TIME.dashSettle);
           dc = dirAt(n - 1);
-          const s = 1 - E.outBack(ramp(t, TE, TE + TIME.dashSettle));
-          along(1 - 0.26 * s, 1 + 0.2 * s);
+          c = path.blocked ? n - 0.14 * E.rebound(q) : n + 0.16 * E.rebound(q);
+          const s = 1 - E.outBack(Math.min(1, q * 1.5));
+          along(1 - (path.blocked ? 0.36 : 0.26) * s, 1 + (path.blocked ? 0.28 : 0.2) * s);
         }
         [pl.x, pl.y] = posAt(c);
         if (t >= TIME.dashAnt) {
-          const fade = 1 - steps(ramp(t, TE, TE + 0.2), 4);
-          for (let g = 0; g + 0.3 < c; g += 0.8) {
+          const cc = Math.min(c, n);
+          const fade = 1 - steps(ramp(t, TE, TE + 0.24), 4);
+          for (let g = 0; g + 0.3 < cc; g += 0.8) {
             const gp = posAt(g);
             ghosts.push({ x: gp[0], y: gp[1], ang: dirAt(g)[1] ? Math.PI / 2 : 0, tone: Math.min(0.9, 0.3 + 0.12 * g) * fade });
           }
           let corner = 0;
-          const head = Math.max(0, c - 0.2);
+          const head = Math.max(0, cc - 0.2);
           for (const tn of path.turns) if (tn.i + 1 <= head) corner = tn.i + 1;
-          const heal = Math.max(corner, E.inOutSine(ramp(t, TE + 0.1, TE + 0.24)) * n);
+          const heal = Math.max(corner, E.inOutSine(ramp(t, TE + 0.12, TE + 0.3)) * n);
           if (head - heal > 0.1) {
             const p0 = posAt(heal), p1 = posAt(head);
             cut = { x0: p0[0], y0: p0[1], x1: p1[0], y1: p1[1] };
           }
         }
       } else if (charge) {
-        pl.core = 0.48 + 0.3 * Math.sin(Math.PI * ramp(t, 0, TE + 0.08));
+        const r = Math.sin(Math.PI * ramp(t, 0, TE + 0.12));
+        pl.core = 0.48 + 0.3 * r;
+        pl.pool = 0.44 + 0.07 * r;
+        pl.sy = 1 + 0.06 * r;
+      } else {
+        const r = Math.sin(Math.PI * ramp(t, 0, TE + 0.04));
+        pl.sy = 1 - 0.07 * r;
+        pl.sx = 1 + 0.04 * r;
       }
-      pl.hurt = hurts.some((h) => t >= h.t && t < h.t + TIME.hurtFlash);
+      const hit = hurts.find((h) => t >= h.t && t < h.t + TIME.hurtFlash);
+      if (hit) pl.hurt = hit.by === "D" ? "D" : "E";
+      else if (lost && hurts.length && t >= hurts[hurts.length - 1].t) {
+        pl.dead = true;
+      }
       const popped = enemyPhase && t >= tPop;
       const enemies = [];
       const dying2 = [];
+      const scraps = [];
       for (const e of a.enemies) {
-        const k = killed.find((q) => q.e === e);
+        const k = killed.find((q2) => q2.e === e);
         if (k) {
           if (t < k.t) enemies.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, open: 0, marked: true });
           else if (t < k.t + TIME.killSplit) dying2.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, e: (t - k.t) / TIME.killSplit, axis: k.d[0] ? "h" : "v" });
           continue;
         }
-        const nb = b.enemies.find((q) => q.id === e.id);
+        const nb = b.enemies.find((q2) => q2.id === e.id);
+        const a0 = enemyAng(a, e);
         if (!nb || !enemyPhase || t < TE) {
-          enemies.push({ type: e.type, x: e.x, y: e.y, ang: enemyAng(a, e), open: 0 });
+          enemies.push({ type: e.type, x: e.x, y: e.y, ang: a0, open: 0 });
           continue;
         }
-        const p = E.outQuart(ramp(t, TE, TE + TIME.enemy * 0.85));
-        const view2 = { type: e.type, x: e.x + (nb.x - e.x) * p, y: e.y + (nb.y - e.y) * p, open: 0 };
-        view2.ang = popped ? enemyAng(b, nb) : e.type === "S" ? angOf(DIRS[nb.face || "R"]) : enemyAng(a, e);
-        if (attackers.includes(e)) {
-          const q = Math.sin(Math.PI * ramp(t, TE, TE + TIME.enemy)) * 0.42;
-          view2.x += (b.px - e.x) * q;
-          view2.y += (b.py - e.y) * q;
-          view2.open = 1;
+        const q = ramp(t, startOf(e), startOf(e) + TIME.enemyMove);
+        const v = { type: e.type, x: e.x, y: e.y, ang: a0, open: 0 };
+        const moved = nb.x !== e.x || nb.y !== e.y;
+        const attack = attackers.includes(e);
+        const fw = [Math.cos(a0), Math.sin(a0)];
+        if (e.type === "S") {
+          const a1 = angOf(DIRS[nb.face || "R"]);
+          v.ang = angLerp(a0, a1, E.outBack(ramp(q, 0, 0.6)));
+          v.bob = -1.6 * E.hop(ramp(q, 0, 0.7));
+          const p = E.outQuad(ramp(q, 0.25, 1));
+          v.x = e.x + (nb.x - e.x) * p;
+          v.y = e.y + (nb.y - e.y) * p;
+        } else if (e.type === "C") {
+          const crouch = E.hop(ramp(q, 0, 0.3));
+          const p = E.inOutSine(ramp(q, 0.22, 1)), hop = E.hop(ramp(q, 0.22, 1));
+          v.x = e.x + (nb.x - e.x) * p - fw[0] * 0.07 * crouch;
+          v.y = e.y + (nb.y - e.y) * p - fw[1] * 0.07 * crouch;
+          if (moved) {
+            v.lift = 0.7 * hop;
+            v.sx = 1 - 0.16 * crouch + 0.16 * hop;
+            v.sy = 1 + 0.1 * crouch - 0.08 * hop;
+            v.open = hop;
+          }
+        } else if (e.intent.k === "fire") {
+          if (t < tFire) v.recoil = -0.05 * E.outQuad(ramp(t, TE, tFire));
+          else {
+            const back = 1 - E.outQuart(ramp(t, tFire, tFire + TIME.fire * 1.4));
+            v.recoil = 0.13 * back;
+            v.x -= fw[0] * 0.08 * back;
+            v.y -= fw[1] * 0.08 * back;
+          }
+        } else {
+          const p = E.inOutSine(q);
+          v.x = e.x + (nb.x - e.x) * p;
+          v.y = e.y + (nb.y - e.y) * p;
         }
-        if (e.intent.k === "fire" && !popped) view2.recoil = 0.08 * (1 - ramp(t, TE, TE + TIME.fire));
-        enemies.push(view2);
+        if (attack) {
+          const hitAt = TIME.enemyHit;
+          const lunge = q < hitAt ? -0.1 * E.hop(ramp(q, 0, hitAt * 0.55)) + 0.46 * E.inQuad(ramp(q, hitAt * 0.45, hitAt)) : 0.46 * (1 - E.outQuad(ramp(q, hitAt, 1)));
+          v.x = e.x + (b.px - e.x) * lunge;
+          v.y = e.y + (b.py - e.y) * lunge;
+          v.lift = 0;
+          v.open = q < hitAt ? 1 : 0;
+          v.sx = 1 + 0.2 * (q < hitAt ? E.inQuad(ramp(q, hitAt * 0.45, hitAt)) : 1 - E.outQuad(ramp(q, hitAt, hitAt + 0.25)));
+          v.sy = 1;
+          if (e.type === "S") v.bob = q < hitAt ? 0 : 2 * (1 - ramp(q, hitAt, 1));
+        }
+        if (popped && e.type !== "S") v.ang = angLerp(a0, enemyAng(b, nb), E.outQuad(ramp(t, tPop, tPop + TIME.intentPop)));
+        enemies.push(v);
+      }
+      for (const s of scrapSet) {
+        if (t < s.k.t) continue;
+        const fly = E.outQuart(ramp(t, s.k.t, s.k.t + 0.26));
+        const tone = 1 - steps(ramp(t, s.k.t + 0.3, s.k.t + TIME.scraps), 3);
+        if (tone <= 0.02) continue;
+        for (const p of s.list) scraps.push({ x: s.k.e.x + p.dx * fly, y: s.k.e.y + p.dy * fly, rot: p.rot + p.spin * fly, k: p.k, ink: p.ink, tone });
       }
       let threats = [], rays = [];
+      const liveRays = () => a.enemies.filter((e) => e.intent.k === "fire" && !killed.some((k) => k.e === e && t >= k.t)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
       if (!enemyPhase || t < TE) {
         threats = threatsOf(a, 1).filter((th) => !killed.some((k) => t >= k.t && k.e.intent.k === "move" && k.e.intent.x === th.x && k.e.intent.y === th.y && !a.enemies.some((q) => q !== k.e && !killed.some((z) => z.e === q) && q.intent.k === "move" && q.intent.x === th.x && q.intent.y === th.y)));
-        rays = a.enemies.filter((e) => e.intent.k === "fire" && !killed.some((k) => k.e === e && t >= k.t)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
+        rays = liveRays();
       } else if (!popped) {
-        const fp = ramp(t, TE, TE + TIME.fire);
-        const tone = fp < 0.45 ? 1 : 1 - steps(ramp(fp, 0.45, 1), 3);
-        rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone }));
+        if (t < tFire) rays = liveRays();
+        else {
+          const fp = ramp(t, tFire, tFire + TIME.fire);
+          const tone = fp < 0.45 ? 1 : 1 - steps(ramp(fp, 0.45, 1), 3);
+          rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone }));
+        }
+        threats = threatsOf(a, 1).filter((th) => attackers.some((e) => e.intent.x === th.x && e.intent.y === th.y && ramp(t, startOf(e), startOf(e) + TIME.enemyMove) < TIME.enemyHit));
       } else if (b.status === "playing") {
         const tone = 0.5 + 0.5 * steps(ramp(t, tPop, tPop + TIME.intentPop), 2);
         threats = threatsOf(b, tone);
@@ -2230,15 +2629,6 @@
           shards.push({ x: k.e.x, y: k.e.y, rot: 0.25 - 0.35 * (1 - q), k: 1.45 - 0.45 * q, falling: true });
         } else shards.push({ x: k.e.x, y: k.e.y, rot: 0.25, k: 1 - 0.14 * (1 - E.outBack(ramp(t, s1, s1 + TIME.stampSettle))), impact: ramp(t, s1 + 0.04, s1 + 0.2) });
       }
-      let kx = 0, ky = 0;
-      for (const im of impulses) {
-        const k = t - im.t;
-        if (k < 0) continue;
-        const w = Math.exp(-KICK.decay * k) * Math.cos(KICK.freq * k);
-        kx += im.v[0] * w;
-        ky += im.v[1] * w;
-      }
-      const kick = kx || ky ? { c: [kx, ky], r: [-kx / 3, -ky / 3], y: [kx / 2, ky / 2] } : null;
       const hud = hudOf(a);
       hud.turn = b.turn;
       hud.hp = a.hp - hurts.filter((h) => t >= h.t).length;
@@ -2247,9 +2637,10 @@
         hud.cd = tideCountdown(b);
       }
       const flood = tideEv && t >= tT ? { ring: b.dark - 1, p: ramp(t, tT, tT + TIME.tide) } : null;
+      const ending = won || lost;
       return {
         statics: a,
-        pose: 0,
+        clock: clockOf(o.time || 0),
         warnRing: !flood && tideCountdown(a) === 1 ? a.dark : -1,
         flood,
         threats,
@@ -2257,24 +2648,26 @@
         player: pl,
         enemies,
         dying: dying2,
+        scraps,
         ghosts,
         cut,
         shards,
         preview: null,
-        kick,
+        kick: kickOf(impulses, rt),
         hud,
-        prisms: prismsOf(a, null),
-        banner: won ? bannerOf(b, ramp(t, TE + 0.08, TE + 0.2)) : lost && t >= dur - 0.1 ? bannerOf(b, ramp(t, dur - 0.1, dur)) : null,
+        prisms: prismsOf(a, null, 0),
+        plates: floorEv && t >= tOut ? platesAt(ramp(t, tOut, tIn), true) : null,
+        // 通關／失敗：紙條從左攤開，標題蓋印下去
+        banner: ending && t >= tBan ? bannerOf(b, E.inQuad(ramp(t, tBan + 0.2, tBan + TIME.banner)), E.outQuart(ramp(t, tBan, tBan + 0.2))) : null,
         help: false,
-        message: o.message,
-        wipe: floorEv ? ramp(t, TE, TE + TIME.wipeHalf) : 0
+        message: o.message
       };
     }
     const cues = [];
     if (walk) cues.push({ t: 0, k: "step" });
     if (dash) {
       cues.push({ t: TIME.dashAnt, k: "dash", n });
-      for (const tn of path.turns) cues.push({ t: TIME.dashAnt + TIME.dashSlide * ((tn.i + 1) / n), k: "turn" });
+      for (const tn of path.turns) cues.push({ t: cellTime(tn.i), k: "turn" });
       if (path.halt) cues.push({ t: TE, k: "halt" });
       if (path.blocked) cues.push({ t: TE, k: "block" });
     }
@@ -2284,10 +2677,40 @@
     for (const h of hurts) cues.push({ t: h.t, k: "hurt", by: h.by });
     if (tideEv) cues.push({ t: tT, k: "tideFall" });
     if (enemyPhase && !lost && tideCountdown(b) === 1 && tideCountdown(a) !== 1) cues.push({ t: tPop, k: "tideWarn" });
-    if (floorEv) cues.push({ t: TE, k: "floor" });
-    if (won) cues.push({ t: TE + 0.08, k: "win" });
-    if (lost) cues.push({ t: dur - 0.1, k: "lose" });
-    return { dur, view, cues };
+    if (floorEv) cues.push({ t: tOut, k: "floor" });
+    if (won) cues.push({ t: tBan, k: "win" });
+    if (lost) cues.push({ t: tBan, k: "lose" });
+    for (const c of cues) c.t = toRt(c.t);
+    return { dur: toRt(dur), view, cues, tailAt: tailAt === void 0 ? void 0 : toRt(tailAt), skipAt: skipAt === void 0 ? void 0 : toRt(skipAt) };
+  }
+  function reducedAnim(a, b, action) {
+    const full = turnAnim(a, b, action);
+    const ev = b.log[b.log.length - 1].events;
+    const D = TIME.reduced;
+    const gone = ev.filter((e) => e.type === "kill").map((k) => a.enemies.find((q) => q.x === k.x && q.y === k.y)).filter(Boolean);
+    const hurt = ev.filter((e) => e.type === "hurt");
+    const fired = ev.some((e) => e.type === "floor" || e.type === "win") || b.chaining ? [] : a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id));
+    const tideEv = ev.find((e) => e.type === "tide");
+    return {
+      dur: D,
+      cues: full.cues,
+      tailAt: 0,
+      view(t, o) {
+        const v = idleView(b, Object.assign({}, o, { time: 0 }));
+        const p = ramp(t, 0, D);
+        const tone = 1 - steps(p, 3);
+        if (tone > 0.02) {
+          if (!ev.some((e) => e.type === "floor")) v.dying = gone.map((e) => ({ type: e.type, x: e.x, y: e.y, ang: enemyAng(a, e), still: true, tone }));
+          v.rays = v.rays.concat(fired.map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone })));
+        }
+        if (hurt.length && p < 0.5 && b.status !== "lost") v.player.hurt = hurt[hurt.length - 1].by === "D" ? "D" : "E";
+        if (tideEv && p < 1 && !ev.some((e) => e.type === "floor")) {
+          v.statics = a;
+          v.flood = { ring: b.dark - 1, p: Math.max(0.34, p) };
+        }
+        return v;
+      }
+    };
   }
 
   // src/audio.js
@@ -2787,8 +3210,8 @@
       requested[name] = (requested[name] || 0) + 1;
       if (!canSound()) return false;
       const ctx = E2.ctx, now = ctx.currentTime;
-      const lat = Math.min(0.1, ctx.outputLatency || 0);
-      const t = Math.max(now + 3e-3, now + (at || 0) - lat);
+      const lat2 = Math.min(0.1, ctx.outputLatency || 0);
+      const t = Math.max(now + 3e-3, now + (at || 0) - lat2);
       if (name !== "kill" && last[name] !== void 0 && t - last[name] < GAP && t >= last[name]) return false;
       let q = p;
       if (name === "kill") {
@@ -3004,14 +3427,25 @@
   var params = new URLSearchParams(location.search);
   var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   var still = params.has("still");
-  var noMotion = () => still || motionQuery.matches;
+  var forceReduced = params.has("reduced");
+  var reduced = () => forceReduced || motionQuery.matches;
+  var noIdle = () => still || reduced();
   var state;
   var hoverCell = null;
   var notice = "";
   var helpOpen = false;
-  var pose = 0;
   var anim = null;
+  var queue = [];
+  var QUEUE_MAX = 2;
+  var RATE = [1, 4, 8];
   var raf = 0;
+  var idleTimer = 0;
+  var lastNow = 0;
+  var idleTime = 0;
+  var idleSince = 0;
+  var sceneSeq = 0;
+  var lastScene = "";
+  var lat = [];
   var aim = null;
   var pressed = null;
   var confirmUntil = 0;
@@ -3079,25 +3513,92 @@
     return turnText(state);
   }
   var CHAIN_HINT = () => touchMode ? "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u9EDE\u300C\u7D50\u675F\u300D\u6216\u9EDE\u81EA\u5DF1\u7D50\u675F" : "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u7B49\u5F85\u9375\u7D50\u675F";
-  var viewOpts = () => ({ pose: noMotion() ? 0 : pose, previewDir: previewDir(), message: messageText(), help: helpOpen });
+  var viewOpts = () => ({ time: noIdle() ? 0 : idleTime, ease: Math.min(1, (idleTime - idleSince) / 0.4), previewDir: previewDir(), message: messageText(), help: helpOpen });
   var uiOpts = () => ({ sound: audio.settings(), prism: state.prismMax > 0 ? state.prismMode : 0, tideStop: state.tideStop, touch: touchMode, charge: state.status === "playing" && state.energy === 0 && !state.chaining, chain: state.status === "playing" && state.chaining, confirm: performance.now() < confirmUntil, pressed });
-  var render2 = (v) => render(v, uiOpts());
+  var render2 = (v, cells) => render(v, uiOpts(), cells);
+  function begin(a, now) {
+    anim = a;
+    anim.t = 0;
+    lastNow = now;
+    if (a.cues && a.cues.length) audio.turn(a.cues, a.cont);
+    if (a.pressed !== void 0) {
+      lat.push(now - a.pressed);
+      if (lat.length > 400) lat.shift();
+    }
+  }
+  function present(a, direct) {
+    const now = performance.now();
+    a.pressed = now;
+    if (direct) {
+      flush(now);
+      begin(a, now);
+    } else if (!anim) begin(a, now);
+    else if (anim.skipAt !== void 0 && anim.t >= anim.skipAt && !queue.length) begin(a, now);
+    else if (queue.length < QUEUE_MAX) queue.push(a);
+    else {
+      begin(queue.shift(), now);
+      queue.push(a);
+    }
+    invalidate();
+  }
+  function flush(now) {
+    while (queue.length) {
+      const q = queue.shift();
+      if (q.cues && q.cues.length) audio.turn(q.cues, q.cont);
+      if (q.pressed !== void 0) lat.push(now - q.pressed);
+    }
+    anim = null;
+  }
   function frame(now) {
     raf = 0;
     let v;
-    if (anim) {
-      const t = anim.hold !== void 0 ? anim.hold : (now - anim.start) / 1e3;
-      if (t >= anim.dur) anim = null;
-      else v = anim.view(Math.max(0, t), viewOpts());
+    if (anim && anim.hold === void 0) {
+      anim.t += Math.max(0, Math.min(100, now - lastNow)) / 1e3 * RATE[queue.length];
+      lastNow = now;
+      while (anim && (anim.t >= anim.dur || queue.length && anim.tailAt !== void 0 && anim.t >= anim.tailAt)) {
+        if (queue.length) begin(queue.shift(), now);
+        else {
+          anim = null;
+          idleSince = idleTime;
+        }
+      }
     }
-    if (!v) v = idleView(state, viewOpts());
+    if (anim) v = anim.view(Math.max(0, anim.hold !== void 0 ? anim.hold : anim.t), viewOpts());
     const t0 = performance.now();
-    render2(v);
+    if (v) {
+      lastScene = "";
+      render2(v);
+    } else window.__cells = drawIdleFrame(viewOpts(), true);
     window.__frameMs = performance.now() - t0;
     if (anim && anim.hold === void 0) invalidate();
+    else idleLoop();
   }
   function invalidate() {
     if (!raf) raf = requestAnimationFrame(frame);
+  }
+  var lastSig = null;
+  function drawIdleFrame(o, partial) {
+    const v = idleView(state, o);
+    const scene = [sceneSeq, o.previewDir, o.help, o.message, JSON.stringify(uiOpts())].join("|");
+    let cells = null;
+    if (partial && scene === lastScene && v.sig && lastSig && v.sig.size === lastSig.size) {
+      cells = [];
+      for (const [i, s] of v.sig) if (lastSig.get(i) !== s) cells.push([i % 7, Math.floor(i / 7)]);
+    }
+    lastScene = scene;
+    lastSig = v.sig || null;
+    if (cells && !cells.length) return 0;
+    return render2(v, cells);
+  }
+  var idleOn = () => !anim && !noIdle() && !document.hidden && !helpOpen && state.status === "playing";
+  function idleLoop() {
+    if (idleTimer || !idleOn()) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = 0;
+      if (!idleOn()) return;
+      idleTime += TIME.idleTick;
+      invalidate();
+    }, TIME.idleTick * 1e3);
   }
   function syncText() {
     statusEl.textContent = statusText(state);
@@ -3120,6 +3621,7 @@
     canvas2.style.height = vh + "px";
     const l = layoutFor(vw, vh, { insets: insets(), touch: touchMode });
     setLayout(l, l.fit * Math.min(2, window.devicePixelRatio || 1));
+    lastScene = "";
     const put = (el, r, min) => {
       if (!r) {
         el.style.display = "none";
@@ -3165,10 +3667,13 @@
     if (s.hp === 1) l++;
     return Math.min(3, l);
   }
-  function start(seed, rules) {
+  function start(seed, rules, intro) {
     state = newGame(seed, rules || urlRules);
+    sceneSeq++;
     notice = "";
-    anim = null;
+    flush(performance.now());
+    idleSince = idleTime;
+    if (intro && !still && !reduced()) begin(introAnim(state), performance.now());
     helpOpen = false;
     aim = null;
     confirmUntil = 0;
@@ -3178,7 +3683,7 @@
     syncText();
     invalidate();
   }
-  function act(action) {
+  function act(action, direct) {
     if (state.status !== "playing") return false;
     aim = null;
     action = chainDash(action);
@@ -3194,19 +3699,24 @@
     }
     const prev = state;
     state = next;
+    sceneSeq++;
     notice = "";
     confirmUntil = 0;
     if (next.status !== "playing") endedAt = performance.now();
     const ev = next.log[next.log.length - 1].events;
     if (ev.some((e) => e.type === "kill")) markSeen("dash");
     if (ev.some((e) => e.type === "charge")) markSeen("charge");
-    const ta = turnAnim(prev, next, action);
-    audio.turn(ta.cues, prev.chaining);
+    const ta = reduced() ? reducedAnim(prev, next, action) : turnAnim(prev, next, action);
+    ta.cont = prev.chaining;
     audio.setTension(tension(next));
     if (next.status !== "playing") audio.gameEnd();
-    anim = noMotion() ? null : Object.assign(ta, { start: performance.now() });
+    if (still) {
+      audio.turn(ta.cues, ta.cont);
+      anim = null;
+      queue.length = 0;
+      invalidate();
+    } else present(ta, direct);
     syncText();
-    invalidate();
     return true;
   }
   function toggleHelp(open) {
@@ -3219,7 +3729,7 @@
   function tapRestart(touch) {
     if (touch && performance.now() - endedAt < RESTART_GUARD_MS) return false;
     audio.play("ui");
-    start(freshSeed());
+    start(freshSeed(), void 0, true);
     return true;
   }
   function syncSound() {
@@ -3237,7 +3747,7 @@
     },
     restart: () => {
       audio.play("ui");
-      start(freshSeed());
+      start(freshSeed(), void 0, true);
     },
     sound: (d) => d ? audio.nudge(d) : audio.toggleMute(),
     tapRestart,
@@ -3285,7 +3795,7 @@
     const now = performance.now();
     audio.play("ui");
     if (state.status !== "playing" || state.turn === 0 || now < confirmUntil) {
-      start(freshSeed());
+      start(freshSeed(), void 0, true);
       return;
     }
     if (helpOpen) toggleHelp(false);
@@ -3300,18 +3810,17 @@
   window.addEventListener("orientationchange", place);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", place);
   motionQuery.addEventListener("change", invalidate);
-  setInterval(() => {
-    if (anim || noMotion() || document.hidden || helpOpen) return;
-    pose ^= 1;
+  document.addEventListener("visibilitychange", () => {
+    lastNow = performance.now();
     invalidate();
-  }, TIME.idlePose * 1e3);
+  });
   window.__game = {
     newGame: (seed, rules) => {
       start(seed, rules);
       return hash(state);
     },
     // rules 可省略；給測試切換規則參數用
-    act: (action) => act(action),
+    act: (action) => act(action, true),
     state: () => JSON.parse(JSON.stringify(state)),
     hash: () => hash(state),
     log: () => JSON.parse(JSON.stringify(state.log)),
@@ -3327,10 +3836,32 @@
     animDur: () => anim ? anim.dur : 0,
     drawAt: (t) => {
       if (!anim) return false;
+      lastScene = "";
       render2(anim.view(t, viewOpts()));
       return true;
     },
-    drawIdle: () => render2(idleView(state, viewOpts())),
+    // 畫一幀待機。time 省略 = 目前的待機時鐘；partial = 只重畫會動的格子（前一幀必須是同一個局面的待機畫面）
+    drawIdle: (time, partial) => {
+      const o = viewOpts();
+      if (time !== void 0) {
+        o.time = time;
+        o.ease = 1;
+      }
+      return drawIdleFrame(o, !!partial);
+    },
+    intro: () => {
+      flush(performance.now());
+      begin(introAnim(state), performance.now());
+      invalidate();
+    },
+    setReduced: (on) => {
+      forceReduced = !!on;
+      invalidate();
+    },
+    queue: () => ({ playing: !!anim, waiting: queue.length, t: anim ? anim.t : 0 }),
+    latency: () => lat.splice(0),
+    // 取走目前累積的「輸入 → 那一步動畫開始」毫秒數
+    frameMs: () => window.__frameMs,
     help: toggleHelp,
     textBoxes,
     // 這一幀畫了哪些字（CSS px 外框），自動測試檢查重疊與出界用
@@ -3343,7 +3874,7 @@
   };
   var param = params.get("seed");
   place();
-  start(param !== null && /^\d+$/.test(param) ? Number(param) : freshSeed());
+  start(param !== null && /^\d+$/.test(param) ? Number(param) : freshSeed(), void 0, true);
 })();
 </script>
 <script>
