@@ -586,6 +586,7 @@
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.repeat) return;
       const key = ev.code;
+      if (/^(Shift|Control|Alt|Meta|OS|CapsLock)/.test(key)) return;
       if (key === "KeyM" || key === "Minus" || key === "Equal") {
         ev.preventDefault();
         handlers.sound(key === "KeyM" ? 0 : key === "Minus" ? -1 : 1);
@@ -2903,6 +2904,24 @@
       for (const s of srcs) s.onended = done;
       return v;
     }
+    function hush() {
+      const now = ctx.currentTime;
+      for (const v of live) {
+        if (v.kind !== "sfx" || v.dying) continue;
+        v.dying = true;
+        for (const g of v.gains) {
+          g.gain.cancelScheduledValues(now);
+          if (v.born > now) g.gain.setValueAtTime(0, now);
+          else g.gain.setTargetAtTime(0, now, 4e-3);
+        }
+        for (const s of v.srcs) {
+          try {
+            s.stop(now + 0.03);
+          } catch (e) {
+          }
+        }
+      }
+    }
     function steal(v) {
       const now = ctx.currentTime;
       v.dying = true;
@@ -3095,7 +3114,7 @@
       music.next = t;
       music.amt = [0, 0, 0];
     };
-    return { ctx, sfx, music, live, stats, vol, sfxBus, musBus, names: Object.keys(SFX) };
+    return { ctx, sfx, music, live, stats, vol, sfxBus, musBus, hush, names: Object.keys(SFX) };
   }
   var STORE = "zheguang.audio";
   var VOLS = [0, 0.25, 0.5, 1];
@@ -3244,6 +3263,7 @@
     // 新的一局：音樂如果停了就從頭開始；還在播就不打斷
     gameStart() {
       combo = 0;
+      if (E2) E2.hush();
       if (!musicOn && E2) E2.music.reset(E2.ctx.currentTime + 0.1);
       musicOn = true;
       fadeMusic(0.55, 0.2);
@@ -3509,7 +3529,8 @@
     if (!seen.dash && killingDir()) return touchMode ? "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1A\u5F9E\u81EA\u5DF1\u5F80\u6575\u4EBA\u62D6\u66F3\uFF0C\u653E\u958B\u5C31\u8CAB\u7A7F" : "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1AShift\uFF0B\u65B9\u5411\uFF0C\u4E00\u8DEF\u8CAB\u7A7F\u904E\u53BB";
     if (!seen.dash && state.turn < 3) return "\u8D70\u5230\u548C\u6575\u4EBA\u540C\u4E00\u76F4\u7DDA\u4E0A\uFF0C\u518D\u885D\u523A\u8CAB\u7A7F\u7260";
     if (!seen.charge && state.energy === 0 && state.shards.length === 0) return touchMode ? "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149" : "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u7A7A\u767D\u9375\u84C4\u5149";
-    if (tideCountdown(state) === 1) return tideText(state);
+    const hurt = state.log.length > 0 && state.log[state.log.length - 1].events.some((e) => e.type === "hurt");
+    if (tideCountdown(state) === 1 && !hurt) return tideText(state);
     return turnText(state);
   }
   var CHAIN_HINT = () => touchMode ? "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u9EDE\u300C\u7D50\u675F\u300D\u6216\u9EDE\u81EA\u5DF1\u7D50\u675F" : "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u7B49\u5F85\u9375\u7D50\u675F";
@@ -3671,7 +3692,8 @@
     state = newGame(seed, rules || urlRules);
     sceneSeq++;
     notice = "";
-    flush(performance.now());
+    queue.length = 0;
+    anim = null;
     idleSince = idleTime;
     if (intro && !still && !reduced()) begin(introAnim(state), performance.now());
     helpOpen = false;
@@ -3726,10 +3748,10 @@
     aim = null;
     invalidate();
   }
-  function tapRestart(touch) {
-    if (touch && performance.now() - endedAt < RESTART_GUARD_MS) return false;
-    audio.play("ui");
+  function tapRestart() {
+    if (performance.now() - endedAt < RESTART_GUARD_MS) return false;
     start(freshSeed(), void 0, true);
+    audio.play("ui");
     return true;
   }
   function syncSound() {
@@ -3746,8 +3768,8 @@
       else act(a);
     },
     restart: () => {
-      audio.play("ui");
       start(freshSeed(), void 0, true);
+      audio.play("ui");
     },
     sound: (d) => d ? audio.nudge(d) : audio.toggleMute(),
     tapRestart,
@@ -3793,11 +3815,12 @@
   });
   button(restartBtn, "restart", () => {
     const now = performance.now();
-    audio.play("ui");
     if (state.status !== "playing" || state.turn === 0 || now < confirmUntil) {
       start(freshSeed(), void 0, true);
+      audio.play("ui");
       return;
     }
+    audio.play("ui");
     if (helpOpen) toggleHelp(false);
     confirmUntil = now + CONFIRM_MS;
     setTimeout(invalidate, CONFIRM_MS + 30);
