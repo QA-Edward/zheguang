@@ -12,7 +12,7 @@
   body { position: fixed; left: 0; top: 0; font: 700 15px/1.5 "Noto Sans TC", "Noto Sans CJK TC", "PingFang TC", "Microsoft JhengHei", "Heiti TC", "WenQuanYi Zen Hei", sans-serif; color: #29361F; }
   #view { position: fixed; left: 0; top: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   #board { position: fixed; cursor: pointer; touch-action: none; }
-  /* 三個按鈕的圖形畫在畫布上；這裡只是透明的觸控範圍（main.js 保證至少 44×44 CSS px） */
+  /* 按鈕的圖形畫在畫布上；這裡只是透明的觸控範圍（main.js 保證至少 44×44 CSS px） */
   .tap { position: fixed; display: none; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-appearance: none; appearance: none; color: transparent; font-size: 0; }
   .tap:focus-visible, #board:focus-visible { outline: 3px solid #29361F; outline-offset: 2px; }
   /* 量瀏海與手勢列安全邊距用的隱形元素 */
@@ -29,6 +29,7 @@
 <button id="waitbtn" class="tap" type="button" aria-label="等待或蓄光"></button>
 <button id="restartbtn" class="tap" type="button" aria-label="重來"></button>
 <button id="helpbtn" class="tap" type="button" aria-label="說明"></button>
+<button id="soundbtn" class="tap" type="button" aria-label="聲音" aria-pressed="true"></button>
 <div id="safe"></div>
 <div id="status" class="mirror" aria-live="polite">載入中</div>
 <div id="tide" class="mirror" aria-live="polite"></div>
@@ -585,7 +586,10 @@
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.repeat) return;
       const key = ev.code;
-      if (key === "KeyH" || key === "Slash") {
+      if (key === "KeyM" || key === "Minus" || key === "Equal") {
+        ev.preventDefault();
+        handlers.sound(key === "KeyM" ? 0 : key === "Minus" ? -1 : 1);
+      } else if (key === "KeyH" || key === "Slash") {
         ev.preventDefault();
         handlers.help();
       } else if (handlers.helpOpen()) {
@@ -1109,7 +1113,7 @@
     main.fillText(txt, x, y);
     noteText(txt, x, y, font2, align);
   }
-  function wipe(w, E2) {
+  function wipe(w, E3) {
     if (w <= 0) return;
     main.setTransform(S, 0, 0, S, 0, 0);
     main.save();
@@ -1124,7 +1128,7 @@
         const x = L.BX - PAD + i * g + (j % 2 ? g / 2 : 0);
         const y = L.BY - PAD + j * g;
         const local = clamp(w * 1.7 - (i + j) * g / (2 * (BOARD + PAD * 2)) * 0.7);
-        const r = E2(local) * g * 0.78;
+        const r = E3(local) * g * 0.78;
         if (r > 0.3) {
           main.moveTo(x + r, y);
           main.arc(x, y, r, 0, 7);
@@ -1169,6 +1173,7 @@
       l.turn = { xr: rx, y: l.BY - 8, h: 60, label: l.BY - 26 };
       l.tide = { x: lx, y: l.BY + 262 };
       l.help = { xr: rx, y: l.BY + 262 };
+      l.snd = { cx: rx - 24, cy: l.BY + 362, x: rx - 110, y: l.BY + 330, w: 114, h: 64, label: true };
       l.hp = { x: lx, y: l.BY + 584 };
       l.en = { xr: rx, y: l.BY + 584 };
       l.ctl = { x: l.cx, y: l.BY - 34, px: TYPE.small };
@@ -1204,6 +1209,8 @@
       l.btn.wait = { x: lx, y: by, w: bw, h: btnH };
       l.btn.restart = { x: lx + bw + gap, y: by, w: bw, h: btnH };
       l.btn.help = { x: lx + (bw + gap) * 2, y: by, w: bw, h: btnH };
+      const sz = Math.max(64, 46 / fit), scy = Math.min(l.hp.y + 28, l.BY - 2 - sz / 2);
+      l.snd = { cx: l.cx, cy: scy, x: l.cx - sz / 2, y: scy - sz / 2, w: sz, h: sz };
     } else {
       const fit = Math.min(sh / (BOARD + PAD * 2), sw / (BOARD + 600));
       done(fit);
@@ -1222,6 +1229,8 @@
       l.btn.restart = { x: R0, y: by + bh + 10, w: bw, h: bh };
       l.btn.help = { x: R0, y: by + (bh + 10) * 2, w: bw, h: bh };
       l.seed = { x: R0, y: top + BOARD + 2, align: "left" };
+      const sz = Math.max(64, 46 / fit), scy = l.hp.y + 30;
+      l.snd = { cx: R1 - sz / 2, cy: scy, x: R1 - sz, y: scy - sz / 2, w: sz, h: sz };
     }
     return l;
   }
@@ -1511,11 +1520,11 @@
     }
   }
   function rayBand(P, ray, pose2) {
-    const first = ray.cells[0], last = ray.cells[ray.cells.length - 1];
+    const first = ray.cells[0], last2 = ray.cells[ray.cells.length - 1];
     if (!first) return;
     const horiz = ray.dir === "L" || ray.dir === "R";
-    const x0 = Math.min(first[0], last[0]) * CELL + L2.BX, x1 = (Math.max(first[0], last[0]) + 1) * CELL + L2.BX;
-    const y0 = Math.min(first[1], last[1]) * CELL + L2.BY, y1 = (Math.max(first[1], last[1]) + 1) * CELL + L2.BY;
+    const x0 = Math.min(first[0], last2[0]) * CELL + L2.BX, x1 = (Math.max(first[0], last2[0]) + 1) * CELL + L2.BX;
+    const y0 = Math.min(first[1], last2[1]) * CELL + L2.BY, y1 = (Math.max(first[1], last2[1]) + 1) * CELL + L2.BY;
     const bx = horiz ? x0 : (x0 + x1) / 2 - RAY.w / 2, by = horiz ? (y0 + y1) / 2 - RAY.w / 2 : y0;
     const bw = horiz ? x1 - x0 : RAY.w, bh = horiz ? RAY.w : y1 - y0;
     P.knock(rect(bx, by, bw, bh), 0, "rc");
@@ -1714,13 +1723,15 @@
     ["\u7A7A\u767D\u9375", "\u7B49\u5F85\uFF1B\u80FD\u91CF 0 \u6642\u662F\u84C4\u5149 +1"],
     ["\u6ED1\u9F20", "\u9EDE\u9130\u683C\u8D70\uFF0C\u9EDE\u9060\u683C\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
     ["\u89F8\u63A7", "\u9EDE\u65C1\u908A\u8D70\uFF0C\u5F9E\u81EA\u5DF1\u5F80\u5916\u62D6\u66F3\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
-    ["R", "\u91CD\u4F86"]
+    ["R", "\u91CD\u4F86"],
+    ["M", "\u975C\u97F3\u6216\u958B\u8072\u97F3\uFF1B\u2212 \u548C \uFF1D \u8ABF\u97F3\u91CF"]
   ];
   var HELP_TOUCH = [
     ["\u9EDE\u65C1\u908A", "\u8D70\u4E00\u683C"],
     ["\u9EDE\u81EA\u5DF1", "\u7B49\u5F85\uFF1B\u80FD\u91CF 0 \u6642\u662F\u84C4\u5149 +1"],
     ["\u62D6\u66F3", "\u5F9E\u81EA\u5DF1\u5F80\u5916\u62D6\uFF0C\u653E\u958B\u885D\u523A\uFF08\u80FD\u91CF \u22121\uFF09\uFF1B\u62D6\u56DE\u53D6\u6D88"],
-    ["\u9EDE\u9060\u683C", "\u540C\u4E00\u76F4\u7DDA\uFF1A\u5148\u51FA\u73FE\u9810\u89BD\uFF0C\u518D\u9EDE\u4E00\u6B21\u624D\u885D\u523A"]
+    ["\u9EDE\u9060\u683C", "\u540C\u4E00\u76F4\u7DDA\uFF1A\u5148\u51FA\u73FE\u9810\u89BD\uFF0C\u518D\u9EDE\u4E00\u6B21\u624D\u885D\u523A"],
+    ["\u5587\u53ED", "\u9EDE\u4E00\u4E0B\u975C\u97F3\u6216\u958B\u8072\u97F3"]
   ];
   function wrap(txt, px, maxW, maxLines) {
     const f = font(px), fits = (t) => measure(t, f) <= maxW;
@@ -1846,6 +1857,15 @@
       c.closePath();
     };
   }
+  function soundIcon(P, cx, cy, k, snd) {
+    P.push(cx - 6 * k, cy, 0, k, k);
+    P.ink(poly([[-15, -6], [-7, -6], [3, -15], [3, 15], [-7, 6], [-15, 6]]), "rc");
+    if (snd.muted) P.ink(poly([[7, -13], [11, -16], [25, 13], [21, 16]]), "r");
+    else for (let i = 0; i < snd.vol; i++) P.stroke((c) => {
+      c.arc(2, 0, 8 + 6.5 * i, -0.3 * Math.PI, 0.3 * Math.PI);
+    }, "c", 3.2);
+    P.pop();
+  }
   function drawBtn(P, r, kind, text, o) {
     const px = ty("msg"), f = font(px);
     P.ink(rect(r.x, r.y + r.h - 7, r.w, 7), o.pressed ? "rc" : o.alert ? "r" : "c");
@@ -1903,6 +1923,11 @@
       num(P, "?", L2.help.xr - 28, L2.help.y + 14, 40, "c");
       label(ui.touch ? "\u8AAA\u660E" : "\u8AAA\u660E H", L2.help.xr - 40, L2.help.y + 42, font(lp), "right", KEY);
     }
+    if (L2.snd) {
+      const snd = ui.sound || { muted: false, vol: 3 };
+      soundIcon(P, L2.snd.cx, L2.snd.cy, L2.snd.label ? 1 : Math.min(1.5, Math.max(1, L2.ts)), snd);
+      if (L2.snd.label) label(ui.touch ? snd.muted ? "\u975C\u97F3" : "\u8072\u97F3" : snd.muted ? "\u975C\u97F3 M" : "\u8072\u97F3 M", L2.snd.cx - 32, L2.snd.cy + 6, font(lp), "right", KEY);
+    }
     if (L2.btn.wait) drawBtn(P, L2.btn.wait, "wait", ui.chain ? "\u7D50\u675F" : ui.charge ? "\u84C4\u5149" : "\u7B49\u5F85", { pressed: ui.pressed === "wait", charge: ui.charge });
     if (L2.btn.restart) drawBtn(P, L2.btn.restart, "restart", ui.confirm ? "\u518D\u9EDE\u4E00\u6B21" : "\u91CD\u4F86", { pressed: ui.pressed === "restart", alert: ui.confirm });
     if (L2.btn.help) drawBtn(P, L2.btn.help, "help", "\u8AAA\u660E", { pressed: ui.pressed === "help" });
@@ -1913,7 +1938,7 @@
     if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
-  var NO_UI = { touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false };
+  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false };
   function render(v, ui) {
     ui = ui || NO_UI;
     texts = [];
@@ -1929,7 +1954,8 @@
   var buttonRects = () => ({
     wait: L2.btn.wait || null,
     restart: L2.btn.restart || null,
-    help: L2.btn.help || { x: L2.help.xr - 96, y: L2.help.y - 16, w: 100, h: 64 }
+    help: L2.btn.help || { x: L2.help.xr - 96, y: L2.help.y - 16, w: 100, h: 64 },
+    sound: L2.snd ? { x: L2.snd.x, y: L2.snd.y, w: L2.snd.w, h: L2.snd.h } : null
   });
   var NAME = { C: "\u8FFD\u5175", T: "\u7832\u624B", S: "\u76FE\u5175", D: "\u6697\u6F6E" };
   var HIT = { C: "\u88AB\u8FFD\u5175\u6253\u4E2D", T: "\u88AB\u7832\u624B\u5C04\u4E2D", S: "\u88AB\u76FE\u5175\u6253\u4E2D", D: "\u88AB\u6697\u6F6E\u541E\u6C92" };
@@ -2244,13 +2270,730 @@
         wipe: floorEv ? ramp(t, TE, TE + TIME.wipeHalf) : 0
       };
     }
-    return { dur, view };
+    const cues = [];
+    if (walk) cues.push({ t: 0, k: "step" });
+    if (dash) {
+      cues.push({ t: TIME.dashAnt, k: "dash", n });
+      for (const tn of path.turns) cues.push({ t: TIME.dashAnt + TIME.dashSlide * ((tn.i + 1) / n), k: "turn" });
+      if (path.halt) cues.push({ t: TE, k: "halt" });
+      if (path.blocked) cues.push({ t: TE, k: "block" });
+    }
+    for (const k of killed.slice().sort((p, q) => p.t - q.t)) cues.push({ t: k.t, k: "kill" });
+    for (const p of picked) cues.push({ t: p.t, k: "shard" });
+    if (charge) cues.push({ t: TE * 0.5, k: "charge" });
+    for (const h of hurts) cues.push({ t: h.t, k: "hurt", by: h.by });
+    if (tideEv) cues.push({ t: tT, k: "tideFall" });
+    if (enemyPhase && !lost && tideCountdown(b) === 1 && tideCountdown(a) !== 1) cues.push({ t: tPop, k: "tideWarn" });
+    if (floorEv) cues.push({ t: TE, k: "floor" });
+    if (won) cues.push({ t: TE + 0.08, k: "win" });
+    if (lost) cues.push({ t: dur - 0.1, k: "lose" });
+    return { dur, view, cues };
+  }
+
+  // src/audio.js
+  var SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  var hz = (name) => 440 * Math.pow(2, (SEMI[name[0]] + (Number(name.slice(1)) + 1) * 12 - 69) / 12);
+  var LADDER = ["D5", "F5", "G5", "A5", "C6", "D6", "F6", "G6", "A6"];
+  var BPM = 72;
+  var STEP = 60 / BPM / 4;
+  var BARS = 24;
+  var CHORD = { Dm: ["D", "F", "A"], G: ["G", "B", "D"], C: ["C", "E", "G"], F: ["F", "A", "C"], Am: ["A", "C", "E"] };
+  var BASS = { Dm: ["D2", "A2"], G: ["G2", "D3"], C: ["C3", "G2"], F: ["F2", "C3"], Am: ["A2", "E3"] };
+  var PROG = [
+    "Dm",
+    "G",
+    "Dm",
+    "G",
+    "Dm",
+    "C",
+    "G",
+    "Dm",
+    "Dm",
+    "G",
+    "Dm",
+    "G",
+    "Dm",
+    "C",
+    "G",
+    "Dm",
+    "F",
+    "C",
+    "G",
+    "Dm",
+    "F",
+    "C",
+    "Am",
+    "Am"
+  ];
+  var MEL = [
+    "A4@0 D5@6 C5@8 A4@12",
+    "B4@0 D5@4 B4@10",
+    "A4@0 F4@6 E4@8 D4@12",
+    "G4@4 B4@8 A4@14",
+    "D5@0 F5@6 E5@8 C5@12",
+    "E5@0 G4@8 C5@12",
+    "B4@0 A4@4 G4@8 E4@12",
+    "D4@0 A4@8",
+    "A4@0 D5@4 F5@6 E5@8 D5@12",
+    "B4@0 D5@8 G5@12",
+    "A5@0 F5@6 E5@8 D5@12",
+    "B4@4 D5@8 B4@12",
+    "D5@0 F5@6 E5@8 C5@12",
+    "E5@0 G5@4 E5@8 C5@12",
+    "B4@0 A4@4 G4@8 B4@12",
+    "D5@0 D4@8",
+    "C5@0 A4@4 F4@8 A4@12",
+    "G4@0 E4@8 G4@12",
+    "B4@0 G4@4 D5@8",
+    "A4@0 F4@8 D4@12",
+    "C5@0 F5@4 A5@8 G5@12",
+    "E5@0 C5@8 G4@12",
+    "A4@0 C5@4 E5@8 C5@12",
+    "A4@0 E4@8 G4@12 A4@14"
+  ].map((bar) => bar.split(" ").map((n) => {
+    const [name, s] = n.split("@");
+    return { f: hz(name), s: Number(s) };
+  }));
+  var MAX_SFX = 16;
+  var HARD_SFX = 24;
+  var PRIORITY_EXTRA = 8;
+  var NEED = { dash: 2, kill: 2, charge: 3, block: 2, tideWarn: 2, floor: 4, win: 8, lose: 4 };
+  var PRIORITY = ["hurt", "floor", "win", "lose"];
+  var CEIL = 0.84;
+  function mulberry(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = a + 1831565813 >>> 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function clipCurve() {
+    const n = 4097, c = new Float32Array(n), knee = 0.5;
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1) * 2 - 1, a = Math.abs(x);
+      const y = a <= knee ? a : knee + (CEIL - knee) * Math.tanh((a - knee) / (CEIL - knee)) / Math.tanh((1 - knee) / (CEIL - knee));
+      c[i] = Math.sign(x) * y;
+    }
+    return c;
+  }
+  function buildEngine(ctx) {
+    const stats = { created: 0, disposed: 0, stolen: 0, dropped: 0, maxLive: 0, lastEnd: 0 };
+    const live = /* @__PURE__ */ new Set();
+    const sfxBus = ctx.createGain();
+    sfxBus.gain.value = 0.9;
+    const musBus = ctx.createGain();
+    musBus.gain.value = 0.55;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 28;
+    hp.Q.value = 0.7;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 10;
+    comp.ratio.value = 6;
+    comp.attack.value = 3e-3;
+    comp.release.value = 0.16;
+    const trim = ctx.createGain();
+    trim.gain.value = 0.62;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = clipCurve();
+    shaper.oversample = "none";
+    const vol = ctx.createGain();
+    vol.gain.value = 1;
+    sfxBus.connect(hp);
+    musBus.connect(hp);
+    hp.connect(comp);
+    comp.connect(trim);
+    trim.connect(shaper);
+    shaper.connect(vol);
+    vol.connect(ctx.destination);
+    const rnd = mulberry(20270101);
+    const noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    {
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1;
+    }
+    let noiseAt = 0;
+    function voice(bus, kind, t, parts) {
+      const srcs = [], nodes = [], gains = [];
+      let end = t;
+      for (const p of parts) {
+        const t0 = t + (p.at || 0), a = p.a || 2e-3, stop = t0 + a + p.d + 0.014;
+        let src;
+        if (p.n) {
+          src = ctx.createBufferSource();
+          src.buffer = noiseBuf;
+          src.loop = true;
+          noiseAt = (noiseAt + 0.137) % 0.9;
+          src.start(t0, noiseAt);
+        } else {
+          src = ctx.createOscillator();
+          src.type = p.w || "sine";
+          src.frequency.setValueAtTime(p.f0 || p.f, t0);
+          if (p.f0) src.frequency.exponentialRampToValueAtTime(p.f, t0 + p.gt);
+          src.start(t0);
+        }
+        src.stop(stop);
+        let tail = src;
+        if (p.ft) {
+          const fl = ctx.createBiquadFilter();
+          fl.type = p.ft;
+          fl.Q.value = p.q || 0.8;
+          fl.frequency.setValueAtTime(p.c0 || p.c, t0);
+          if (p.c0) fl.frequency.exponentialRampToValueAtTime(p.c, t0 + p.ct);
+          tail.connect(fl);
+          tail = fl;
+          nodes.push(fl);
+        }
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(p.v, t0 + a);
+        g.gain.exponentialRampToValueAtTime(p.v * 1e-3, t0 + a + p.d);
+        g.gain.linearRampToValueAtTime(0, t0 + a + p.d + 8e-3);
+        tail.connect(g);
+        g.connect(bus);
+        srcs.push(src);
+        nodes.push(src, g);
+        gains.push(g);
+        if (stop > end) end = stop;
+      }
+      const v = { kind, born: t, end, srcs, gains, dying: false };
+      live.add(v);
+      stats.created += nodes.length;
+      if (live.size > stats.maxLive) stats.maxLive = live.size;
+      if (end > stats.lastEnd) stats.lastEnd = end;
+      let left = srcs.length;
+      const done = () => {
+        if (--left > 0) return;
+        for (const n of nodes) {
+          try {
+            n.disconnect();
+          } catch (e) {
+          }
+        }
+        live.delete(v);
+        stats.disposed += nodes.length;
+      };
+      for (const s of srcs) s.onended = done;
+      return v;
+    }
+    function steal(v) {
+      const now = ctx.currentTime;
+      v.dying = true;
+      stats.stolen++;
+      for (const g of v.gains) {
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(0, now, 4e-3);
+      }
+      for (const s of v.srcs) {
+        try {
+          s.stop(now + 0.03);
+        } catch (e) {
+        }
+      }
+    }
+    function room(need, priority) {
+      const alive = [];
+      let all = 0;
+      for (const v of live) {
+        if (v.kind !== "sfx") continue;
+        all++;
+        if (!v.dying) alive.push(v);
+      }
+      if (all + need > HARD_SFX + (priority ? PRIORITY_EXTRA : 0)) {
+        stats.dropped++;
+        return false;
+      }
+      alive.sort((p, q) => p.born - q.born);
+      for (let i = 0; alive.length - i + need > MAX_SFX && i < alive.length; i++) steal(alive[i]);
+      return true;
+    }
+    const mallet = (bus, kind, t, f, v, at) => voice(bus, kind, t, [
+      { at, f, v, a: 2e-3, d: Math.max(0.12, Math.min(0.55, 0.42 * Math.sqrt(440 / f))) },
+      ...f * 4 < 9e3 ? [{ at, f: f * 4, v: v * 0.28, a: 1e-3, d: 0.05 }] : [],
+      { at, n: 1, ft: "bandpass", c: 3e3, q: 1, v: v * 0.22, a: 1e-3, d: 0.012 }
+    ]);
+    const pluck = (bus, kind, t, f, v, d, at) => voice(bus, kind, t, [
+      { at, w: "sawtooth", f, v, a: 2e-3, d, ft: "lowpass", c0: Math.min(7e3, f * 8), c: Math.max(300, f * 2), ct: 0.09, q: 0.8 }
+    ]);
+    const wood = (bus, kind, t, f, v, at) => voice(bus, kind, t, [
+      { at, f0: f * 1.6, f, gt: 0.012, v, a: 1e-3, d: 0.045 },
+      { at, n: 1, ft: "bandpass", c: f * 2.5, q: 2, v: v * 0.5, a: 1e-3, d: 0.02 }
+    ]);
+    let stepN = 0;
+    const S2 = (t, parts) => voice(sfxBus, "sfx", t, parts);
+    const SFX = {
+      // 走一步：輕的木頭聲，三個音高輪流（G4 A4 F4），不會每一步都一樣
+      step: (t) => wood(sfxBus, "sfx", t, hz(["G4", "A4", "F4"][stepN++ % 3]), 0.42),
+      // 衝刺：紙被劃過去的掃頻噪音，越遠越長、掃得越高；底下一顆低撥弦
+      dash: (t, p) => {
+        const n = Math.max(1, Math.min(7, p && p.n || 1)), d = 0.07 + 0.018 * n;
+        S2(t, [{ n: 1, ft: "bandpass", c0: 700, c: Math.min(5e3, 1800 + 350 * n), ct: d, q: 1.2, v: 0.5, a: 0.01, d: d + 0.04 }]);
+        pluck(sfxBus, "sfx", t, hz("D3"), 0.34, 0.16);
+      },
+      // 擊殺：敲擊與撕紙聲落在 t（衝刺經過敵人的那一刻）；有音高的木琴音落在 t + p.late（連殺時排成一串上行）
+      kill: (t, p) => {
+        const i = Math.max(0, Math.min(LADDER.length - 1, p && p.i || 0));
+        S2(t, [
+          { f0: 520, f: 300, gt: 0.012, v: 0.3, a: 1e-3, d: 0.04 },
+          { n: 1, ft: "bandpass", c: 4500, q: 0.8, v: 0.26, a: 1e-3, d: 0.05 }
+        ]);
+        mallet(sfxBus, "sfx", t, hz(LADDER[i]), 0.42, p && p.late || 0);
+      },
+      // 撿碎片：兩顆乾淨的正弦，上行四度（A5 → D6）。沒有敲擊噪音，和擊殺分得開
+      shard: (t) => S2(t, [
+        { f: hz("A5"), v: 0.22, a: 2e-3, d: 0.07 },
+        { at: 0.05, f: hz("D6"), v: 0.24, a: 2e-3, d: 0.11 }
+      ]),
+      // 蓄光：三顆往上的撥弦 D4 A4 D5
+      charge: (t) => {
+        pluck(sfxBus, "sfx", t, hz("D4"), 0.24, 0.16);
+        pluck(sfxBus, "sfx", t, hz("A4"), 0.24, 0.16, 0.07);
+        pluck(sfxBus, "sfx", t, hz("D5"), 0.26, 0.24, 0.14);
+      },
+      // 不能做：兩下悶的低音（D3），比走路低一個八度多，而且是兩下
+      deny: (t) => S2(t, [
+        { w: "triangle", f: hz("D3"), v: 0.46, a: 2e-3, d: 0.04, ft: "lowpass", c: 600 },
+        { at: 0.075, w: "triangle", f: hz("D3"), v: 0.38, a: 2e-3, d: 0.04, ft: "lowpass", c: 600 }
+      ]),
+      // 盾擋下：低的木頭聲＋一個四度（C5、F5）的硬響
+      block: (t) => {
+        wood(sfxBus, "sfx", t, hz("G3"), 0.6);
+        S2(t, [
+          { w: "triangle", f: hz("C5"), v: 0.24, a: 1e-3, d: 0.06 },
+          { w: "triangle", f: hz("F5"), v: 0.17, a: 1e-3, d: 0.05 },
+          { n: 1, ft: "bandpass", c: 1200, q: 3, v: 0.4, a: 1e-3, d: 0.03 }
+        ]);
+      },
+      // 被打：往下掉的低音＋悶的噪音。暗潮造成的更低、更長
+      hurt: (t, p) => {
+        const tide = p && p.by === "D";
+        S2(t, [
+          { f0: tide ? 110 : 150, f: tide ? 48 : 62, gt: 0.09, v: 0.7, a: 2e-3, d: tide ? 0.26 : 0.18 },
+          { n: 1, ft: "lowpass", c: tide ? 500 : 900, v: 0.36, a: 2e-3, d: tide ? 0.15 : 0.08 }
+        ]);
+      },
+      // 暗潮預告：低音木琴敲兩下（D3）
+      tideWarn: (t) => {
+        mallet(sfxBus, "sfx", t, hz("D3"), 0.4);
+        mallet(sfxBus, "sfx", t, hz("D3"), 0.32, 0.15);
+      },
+      // 暗潮落下：往下掃的噪音＋很低的 D2
+      tideFall: (t) => S2(t, [
+        { n: 1, ft: "lowpass", c0: 2400, c: 250, ct: 0.3, v: 0.36, a: 0.02, d: 0.34 },
+        { f: hz("D2"), v: 0.4, a: 0.03, d: 0.28 }
+      ]),
+      // 折射轉向：全部音效裡最高的一聲（A6）。停在光痕上用低四度的 E6
+      turn: (t, p) => {
+        const f = hz(p && p.halt ? "E6" : "A6");
+        S2(t, [{ w: "triangle", f, v: 0.34, a: 1e-3, d: 0.07 }, { f: f * 1.5, v: 0.12, a: 1e-3, d: 0.04 }]);
+      },
+      // 過層：翻紙的噪音＋D5 A5 D6
+      floor: (t) => {
+        S2(t, [{ n: 1, ft: "bandpass", c0: 2600, c: 900, ct: 0.12, q: 0.9, v: 0.2, a: 4e-3, d: 0.12 }]);
+        mallet(sfxBus, "sfx", t, hz("D5"), 0.34);
+        mallet(sfxBus, "sfx", t, hz("A5"), 0.34, 0.07);
+        mallet(sfxBus, "sfx", t, hz("D6"), 0.38, 0.14);
+      },
+      // 通關收尾：D4 A4 D5 F5 A5 D6 一路上去，最後落在低音 D
+      win: (t) => {
+        ["D4", "A4", "D5", "F5", "A5", "D6"].forEach((n, i) => mallet(sfxBus, "sfx", t, hz(n), 0.3 + 0.02 * i, 0.09 * i));
+        pluck(sfxBus, "sfx", t, hz("D3"), 0.34, 0.8, 0.45);
+        pluck(sfxBus, "sfx", t, hz("A3"), 0.22, 0.7, 0.45);
+      },
+      // 失敗收尾：A4 F4 D4 往下，最後一顆低音加一下悶響
+      lose: (t) => {
+        pluck(sfxBus, "sfx", t, hz("A4"), 0.3, 0.3);
+        pluck(sfxBus, "sfx", t, hz("F4"), 0.3, 0.3, 0.17);
+        pluck(sfxBus, "sfx", t, hz("D4"), 0.32, 0.5, 0.34);
+        S2(t, [{ at: 0.34, f0: 120, f: hz("D2"), gt: 0.1, v: 0.4, a: 3e-3, d: 0.4 }]);
+      },
+      // 介面點按：很短很高的一下（C6），比走路高一個八度多
+      ui: (t) => wood(sfxBus, "sfx", t, hz("C6"), 0.24)
+    };
+    function sfx(name, t, p) {
+      if (!SFX[name] || !room(NEED[name] || 1, PRIORITY.includes(name))) return false;
+      SFX[name](t, p);
+      return true;
+    }
+    const M = (t, f, v) => mallet(musBus, "mus", t, f, v);
+    const P = (t, f, v, d) => pluck(musBus, "mus", t, f, v, d);
+    const W2 = (t, f, v) => wood(musBus, "mus", t, f, v);
+    const music = { i: 0, loops: 0, next: 0, level: 0, amt: [0, 0, 0] };
+    function scheduleStep(i, t) {
+      const bar = Math.floor(i / 16), s = i % 16, ch = PROG[bar], inB = bar >= 16;
+      const acc = s % 8 === 0 ? 1 : s % 4 === 0 ? 0.88 : 0.76;
+      for (let k = 0; k < 3; k++) {
+        const target = music.level > k ? 1 : 0, dlt = target - music.amt[k];
+        music.amt[k] += Math.max(-0.125, Math.min(0.125, dlt));
+      }
+      for (const n of MEL[bar]) {
+        if (n.s !== s) continue;
+        M(t, n.f, 0.3 * acc);
+        if (music.loops % 2 === 1 && bar < 8 && n.f * 2 < 1800) M(t + STEP * 2, n.f * 2, 0.1);
+      }
+      const [root, fifth] = BASS[ch];
+      if (s === 0) P(t, hz(root), 0.34, 0.5);
+      if (s === 8) P(t, hz(fifth), 0.26, 0.4);
+      if (!inB && s === 14 && bar % 2 === 1) P(t, hz(root) * 2, 0.18, 0.25);
+      if (inB && s === 6) P(t, hz(root), 0.2, 0.25);
+      if (inB && s === 12) P(t, hz(root) * 2, 0.2, 0.3);
+      const tones = CHORD[ch].map((n) => hz(n + "4"));
+      if (!inB && (s === 4 || s === 12)) {
+        P(t, tones[1], 0.1, 0.22);
+        P(t, tones[2], 0.1, 0.22);
+      }
+      if (inB && s % 4 === 2) P(t, tones[[0, 1, 2, 1][(s - 2) / 4]], 0.13, 0.22);
+      const a = music.amt;
+      if (a[0] > 0.01 && s % 4 === 2) W2(t, hz("A5"), 0.1 * a[0]);
+      if (a[1] > 0.01 && s % 2 === 0) M(t, hz(s % 4 === 0 ? root : fifth) * 2, 0.17 * a[1] * acc);
+      if (a[2] > 0.01 && s % 2 === 1) W2(t, hz("D6"), 0.07 * a[2]);
+      if (a[2] > 0.01 && s % 4 === 0 && s !== 0) P(t, hz(root), 0.2 * a[2], 0.2);
+    }
+    music.advance = (until) => {
+      let n = 0;
+      while (music.next < until && n < 64) {
+        scheduleStep(music.i, music.next);
+        music.next += STEP;
+        music.i++;
+        if (music.i >= BARS * 16) {
+          music.i = 0;
+          music.loops++;
+        }
+        n++;
+      }
+    };
+    music.reset = (t) => {
+      music.i = 0;
+      music.loops = 0;
+      music.next = t;
+      music.amt = [0, 0, 0];
+    };
+    return { ctx, sfx, music, live, stats, vol, sfxBus, musBus, names: Object.keys(SFX) };
+  }
+  var STORE = "zheguang.audio";
+  var VOLS = [0, 0.25, 0.5, 1];
+  var LOOKAHEAD_MS = 50;
+  var AHEAD = 0.25;
+  var GAP = 0.03;
+  var LADDER_GAP = 0.055;
+  var set = { muted: false, vol: 3 };
+  try {
+    const q = JSON.parse(localStorage.getItem(STORE) || "null");
+    if (q && typeof q === "object") set = { muted: !!q.muted, vol: [1, 2, 3].includes(q.vol) ? q.vol : 3 };
+  } catch (e) {
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify(set));
+    } catch (e) {
+    }
+  }
+  var E2 = null;
+  var timer = 0;
+  var musicOn = false;
+  var combo = 0;
+  var ladderAt = 0;
+  var level = 0;
+  var volNow = 1;
+  var musNow = 0.55;
+  var tap = null;
+  var meterTimer = 0;
+  var last = {};
+  var requested = {};
+  var played = {};
+  var meter = { peak: 0, max: 0, n: 0 };
+  var trace = [];
+  var onChange = () => {
+  };
+  var AC = typeof window !== "undefined" ? window.AudioContext || window.webkitAudioContext : null;
+  var hidden = () => typeof document !== "undefined" && document.hidden;
+  var canSound = () => !!E2 && !set.muted && E2.ctx.state === "running";
+  function applyVol(fast) {
+    if (!E2) return;
+    const g = set.muted ? 0 : VOLS[set.vol], now = E2.ctx.currentTime;
+    E2.vol.gain.cancelScheduledValues(now);
+    if (fast) E2.vol.gain.setValueAtTime(g, now);
+    else {
+      E2.vol.gain.setValueAtTime(volNow, now);
+      E2.vol.gain.linearRampToValueAtTime(g, now + 0.03);
+    }
+    volNow = g;
+  }
+  function tick() {
+    if (!canSound() || !musicOn) return;
+    const now = E2.ctx.currentTime;
+    if (E2.music.next < now) E2.music.next = now + 0.06;
+    E2.music.advance(now + AHEAD);
+  }
+  function runTimer() {
+    if (timer || !E2) return;
+    timer = setInterval(tick, LOOKAHEAD_MS);
+  }
+  function fadeMusic(to, sec) {
+    if (!E2) return;
+    const now = E2.ctx.currentTime, g = E2.musBus.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(musNow, now);
+    g.linearRampToValueAtTime(to, now + sec);
+    musNow = to;
+  }
+  function unlock() {
+    if (!AC) return;
+    if (navigator.userActivation && !navigator.userActivation.isActive) return;
+    if (!E2) {
+      let ctx;
+      try {
+        ctx = new AC({ latencyHint: "interactive" });
+      } catch (e) {
+        return;
+      }
+      E2 = buildEngine(ctx);
+      applyVol(true);
+      E2.music.reset(ctx.currentTime + 0.08);
+      E2.music.level = level;
+      runTimer();
+    }
+    if (E2.ctx.state !== "running" && !hidden()) {
+      try {
+        const p = E2.ctx.resume();
+        if (p && p.catch) p.catch(() => {
+        });
+      } catch (e) {
+      }
+    }
+  }
+  var audio = {
+    // 掛上手勢與分頁可見度的監聽。fn：設定改變時呼叫（重畫圖示用）。
+    init(fn) {
+      if (fn) onChange = fn;
+      if (typeof window === "undefined") return;
+      for (const t of ["pointerdown", "pointerup", "touchend", "keydown", "click"]) window.addEventListener(t, unlock, { capture: true, passive: true });
+      document.addEventListener("visibilitychange", () => {
+        if (!E2) return;
+        try {
+          const p = hidden() ? E2.ctx.suspend() : E2.ctx.resume();
+          if (p && p.catch) p.catch(() => {
+          });
+        } catch (e) {
+        }
+      });
+    },
+    // 發一個音效。at：幾秒之後（對齊動畫用）；省略 = 現在。回傳有沒有真的發出聲音。
+    play(name, p, at) {
+      requested[name] = (requested[name] || 0) + 1;
+      if (!canSound()) return false;
+      const ctx = E2.ctx, now = ctx.currentTime;
+      const lat = Math.min(0.1, ctx.outputLatency || 0);
+      const t = Math.max(now + 3e-3, now + (at || 0) - lat);
+      if (name !== "kill" && last[name] !== void 0 && t - last[name] < GAP && t >= last[name]) return false;
+      let q = p;
+      if (name === "kill") {
+        const lt = Math.max(t, ladderAt + LADDER_GAP);
+        ladderAt = lt;
+        q = Object.assign({}, p, { late: lt - t });
+      }
+      if (!E2.sfx(name, t, q)) return false;
+      last[name] = t;
+      played[name] = (played[name] || 0) + 1;
+      trace.push({ name, at: at || 0, t, now, i: q && q.i, late: q && q.late });
+      if (trace.length > 600) trace.shift();
+      return true;
+    },
+    // 一回合的音效：cues 來自 anim.js（和動畫同一份時間表）。cont = 這一步是連鎖的後續段（連殺的音高接著往上）。
+    turn(cues, cont) {
+      if (!cont) combo = 0;
+      for (const c of cues) {
+        if (c.k === "kill") audio.play("kill", { i: combo++ }, c.t);
+        else if (c.k === "halt") audio.play("turn", { halt: true }, c.t);
+        else audio.play(c.k, c, c.t);
+      }
+    },
+    combo: () => combo,
+    // 緊張層 0–3
+    setTension(l) {
+      level = Math.max(0, Math.min(3, l | 0));
+      if (E2) E2.music.level = level;
+    },
+    // 新的一局：音樂如果停了就從頭開始；還在播就不打斷
+    gameStart() {
+      combo = 0;
+      if (!musicOn && E2) E2.music.reset(E2.ctx.currentTime + 0.1);
+      musicOn = true;
+      fadeMusic(0.55, 0.2);
+    },
+    // 結束（通關或失敗）：音樂淡出，收尾的音效由 turn() 的 win／lose 負責
+    gameEnd() {
+      musicOn = false;
+      fadeMusic(0, 0.25);
+    },
+    settings: () => ({ muted: set.muted, vol: set.vol }),
+    toggleMute() {
+      set.muted = !set.muted;
+      save();
+      applyVol();
+      if (!set.muted) audio.play("ui");
+      onChange();
+      return set.muted;
+    },
+    // 音量加減一段（1–3）。靜音中調音量 = 順便解除靜音。
+    nudge(d) {
+      set.vol = Math.max(1, Math.min(3, set.vol + d));
+      set.muted = false;
+      save();
+      applyVol();
+      audio.play("ui");
+      onChange();
+      return set.vol;
+    }
+  };
+  function wavBase64(data, rate) {
+    const n = data.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const str = (o, s2) => {
+      for (let i = 0; i < s2.length; i++) v.setUint8(o + i, s2.charCodeAt(i));
+    };
+    str(0, "RIFF");
+    v.setUint32(4, 36 + n * 2, true);
+    str(8, "WAVEfmt ");
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true);
+    v.setUint16(32, 2, true);
+    v.setUint16(34, 16, true);
+    str(36, "data");
+    v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, data[i])) * 32767), true);
+    const u8 = new Uint8Array(buf);
+    let s = "";
+    for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
+    return btoa(s);
+  }
+  async function renderOffline(spec) {
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const rate = 44100, dur = spec.dur || (spec.music ? spec.music : 3);
+    const ctx = new OAC(1, Math.ceil(dur * rate), rate);
+    const e = buildEngine(ctx);
+    if (spec.vol !== void 0) e.vol.gain.value = spec.vol;
+    let ok = 0;
+    for (const it of spec.items || []) if (e.sfx(it.name, 0.02 + (it.t || 0), it.p)) ok++;
+    const sfxEnd = e.stats.lastEnd;
+    if (spec.music) {
+      const plan = (spec.tension || [[0, 0]]).slice().sort((a, b) => a[0] - b[0]);
+      e.music.reset(0.02);
+      for (let k = 0; k < plan.length; k++) {
+        e.music.level = plan[k][1];
+        const until = Math.min(spec.music - 0.7, k + 1 < plan.length ? plan[k + 1][0] : spec.music);
+        while (e.music.next < until) e.music.advance(until);
+      }
+    }
+    const buf = await ctx.startRendering();
+    const d = buf.getChannelData(0), n = d.length;
+    let peak = 0, sq = 0, sum = 0, nan = 0, lastLoud = -1;
+    for (let i = 0; i < n; i++) {
+      const x = d[i];
+      if (x !== x || !isFinite(x)) {
+        nan++;
+        continue;
+      }
+      const a = x < 0 ? -x : x;
+      if (a > peak) peak = a;
+      if (a > 1e-4) lastLoud = i;
+      sq += x * x;
+      sum += x;
+    }
+    let tail = 0;
+    for (let i = Math.max(0, n - Math.round(0.02 * rate)); i < n; i++) tail = Math.max(tail, Math.abs(d[i]));
+    const len = (lastLoud + 1) / rate;
+    let sq2 = 0;
+    for (let i = 0; i <= lastLoud; i++) sq2 += d[i] * d[i];
+    let zc = 0;
+    for (let i = 1; i <= lastLoud; i++) if (d[i - 1] < 0 !== d[i] < 0) zc++;
+    const out = {
+      zcHz: lastLoud > 0 ? zc / 2 / (lastLoud / rate) : 0,
+      ok,
+      dur,
+      peak,
+      rms: Math.sqrt(sq / n),
+      rmsActive: lastLoud >= 0 ? Math.sqrt(sq2 / (lastLoud + 1)) : 0,
+      dc: sum / n,
+      nan,
+      len,
+      tail,
+      first: Math.abs(d[0]),
+      scheduledEnd: spec.music ? 0 : sfxEnd,
+      voices: e.stats.maxLive,
+      nodes: e.stats.created
+    };
+    if (spec.wav) out.wav = wavBase64(d, rate);
+    return out;
+  }
+  if (typeof window !== "undefined") {
+    window.__audio = {
+      state: () => E2 ? E2.ctx.state : "none",
+      counts: () => ({ requested: Object.assign({}, requested), played: Object.assign({}, played) }),
+      names: () => E2 ? E2.names.slice() : [],
+      trace: () => trace.slice(),
+      settings: audio.settings,
+      toggleMute: audio.toggleMute,
+      // 目前活著的聲部與節點帳：created − disposed = 還掛在圖上的節點數
+      live: () => {
+        if (!E2) return null;
+        let sfx = 0, mus = 0;
+        for (const v of E2.live) {
+          if (v.kind === "sfx") sfx++;
+          else mus++;
+        }
+        return { sfx, mus, total: E2.live.size, nodes: E2.stats.created - E2.stats.disposed, created: E2.stats.created, maxLive: E2.stats.maxLive, stolen: E2.stats.stolen, dropped: E2.stats.dropped };
+      },
+      music: () => E2 ? { on: musicOn, step: E2.music.i, loops: E2.music.loops, level: E2.music.level, amt: E2.music.amt.slice(), bus: musNow } : null,
+      clock: () => E2 ? { now: E2.ctx.currentTime, rate: E2.ctx.sampleRate, base: E2.ctx.baseLatency || 0, out: E2.ctx.outputLatency || 0 } : null,
+      // 量輸出端：在音量（靜音）節點之後接一個 AnalyserNode，每 15 毫秒讀一次波形取峰值
+      meterStart: () => {
+        if (!E2) return false;
+        if (!tap) {
+          tap = E2.ctx.createAnalyser();
+          tap.fftSize = 2048;
+          E2.vol.connect(tap);
+        }
+        const buf = new Float32Array(tap.fftSize);
+        clearInterval(meterTimer);
+        meter.peak = 0;
+        meter.max = 0;
+        meter.n = 0;
+        meterTimer = setInterval(() => {
+          tap.getFloatTimeDomainData(buf);
+          let p = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const a = Math.abs(buf[i]);
+            if (a > p) p = a;
+          }
+          if (p > meter.peak) meter.peak = p;
+          if (p > meter.max) meter.max = p;
+          meter.n++;
+        }, 15);
+        return true;
+      },
+      // 回傳上次呼叫以來的峰值（peak）與開始量測以來的最大值（max），然後把 peak 歸零
+      meter: () => {
+        const r = { peak: meter.peak, max: meter.max, n: meter.n };
+        meter.peak = 0;
+        return r;
+      },
+      render: renderOffline,
+      ceil: () => CEIL
+    };
   }
 
   // src/main.js
   var canvas2 = document.getElementById("view");
   var boardEl = document.getElementById("board");
   var helpBtn = document.getElementById("helpbtn");
+  var soundBtn = document.getElementById("soundbtn");
   var waitBtn = document.getElementById("waitbtn");
   var restartBtn = document.getElementById("restartbtn");
   var safeEl = document.getElementById("safe");
@@ -2337,7 +3080,7 @@
   }
   var CHAIN_HINT = () => touchMode ? "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u9EDE\u300C\u7D50\u675F\u300D\u6216\u9EDE\u81EA\u5DF1\u7D50\u675F" : "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u7B49\u5F85\u9375\u7D50\u675F";
   var viewOpts = () => ({ pose: noMotion() ? 0 : pose, previewDir: previewDir(), message: messageText(), help: helpOpen });
-  var uiOpts = () => ({ prism: state.prismMax > 0 ? state.prismMode : 0, tideStop: state.tideStop, touch: touchMode, charge: state.status === "playing" && state.energy === 0 && !state.chaining, chain: state.status === "playing" && state.chaining, confirm: performance.now() < confirmUntil, pressed });
+  var uiOpts = () => ({ sound: audio.settings(), prism: state.prismMax > 0 ? state.prismMode : 0, tideStop: state.tideStop, touch: touchMode, charge: state.status === "playing" && state.energy === 0 && !state.chaining, chain: state.status === "playing" && state.chaining, confirm: performance.now() < confirmUntil, pressed });
   var render2 = (v) => render(v, uiOpts());
   function frame(now) {
     raf = 0;
@@ -2402,12 +3145,25 @@
     put(waitBtn, b.wait, MIN_TAP);
     put(restartBtn, b.restart, MIN_TAP);
     put(helpBtn, b.help, MIN_TAP);
+    put(soundBtn, b.sound, MIN_TAP);
     invalidate();
   }
   function setTouchMode(on) {
     if (on === touchMode) return;
     touchMode = on;
     place();
+  }
+  function tension(s) {
+    if (s.status !== "playing") return 0;
+    let l = 0;
+    if (s.t0 > 0) {
+      const cd = tideCountdown(s);
+      if (cd === null) l = s.tideFull ? 3 : 1;
+      else if (cd === 1) l = 2;
+      else if (cd === 2 || s.dark >= 2) l = 1;
+    }
+    if (s.hp === 1) l++;
+    return Math.min(3, l);
   }
   function start(seed, rules) {
     state = newGame(seed, rules || urlRules);
@@ -2417,6 +3173,8 @@
     aim = null;
     confirmUntil = 0;
     endedAt = -1e9;
+    audio.gameStart();
+    audio.setTension(tension(state));
     syncText();
     invalidate();
   }
@@ -2429,6 +3187,7 @@
       const dash = typeof action === "string" && action[0] === "S";
       const stuck = state.tideStop ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u3001\u76FE\u6216\u6697\u6F6E\uFF09" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09";
       notice = state.chaining && dash ? stuck + (touchMode ? "\uFF1A\u63DB\u500B\u65B9\u5411\uFF0C\u6216\u9EDE\u300C\u7D50\u675F\u300D" : "\uFF1A\u63DB\u500B\u65B9\u5411\uFF0C\u6216\u7B49\u5F85\u9375\u7D50\u675F") : dash && state.energy === 0 ? touchMode ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u7A7A\u767D\u9375\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : dash ? stuck : "\u90A3\u4E00\u683C\u8D70\u4E0D\u904E\u53BB";
+      audio.play("deny");
       syncText();
       invalidate();
       return false;
@@ -2441,27 +3200,46 @@
     const ev = next.log[next.log.length - 1].events;
     if (ev.some((e) => e.type === "kill")) markSeen("dash");
     if (ev.some((e) => e.type === "charge")) markSeen("charge");
-    anim = noMotion() ? null : Object.assign(turnAnim(prev, next, action), { start: performance.now() });
+    const ta = turnAnim(prev, next, action);
+    audio.turn(ta.cues, prev.chaining);
+    audio.setTension(tension(next));
+    if (next.status !== "playing") audio.gameEnd();
+    anim = noMotion() ? null : Object.assign(ta, { start: performance.now() });
     syncText();
     invalidate();
     return true;
   }
   function toggleHelp(open) {
+    const was = helpOpen;
     helpOpen = open === void 0 ? !helpOpen : open;
+    if (helpOpen !== was) audio.play("ui");
     aim = null;
     invalidate();
   }
   function tapRestart(touch) {
     if (touch && performance.now() - endedAt < RESTART_GUARD_MS) return false;
+    audio.play("ui");
     start(freshSeed());
     return true;
   }
+  function syncSound() {
+    const s = audio.settings();
+    soundBtn.setAttribute("aria-pressed", String(!s.muted));
+    soundBtn.setAttribute("aria-label", s.muted ? "\u8072\u97F3\uFF1A\u5DF2\u975C\u97F3" : `\u8072\u97F3\uFF1A\u958B\uFF0C\u97F3\u91CF ${s.vol}/3`);
+    invalidate();
+  }
+  audio.init(syncSound);
+  syncSound();
   attachInput(boardEl, () => state, {
     act: (a) => {
       if (helpOpen) toggleHelp(false);
       else act(a);
     },
-    restart: () => start(freshSeed()),
+    restart: () => {
+      audio.play("ui");
+      start(freshSeed());
+    },
+    sound: (d) => d ? audio.nudge(d) : audio.toggleMute(),
     tapRestart,
     hover: (cell) => {
       const same = !cell && !hoverCell || cell && hoverCell && cell[0] === hoverCell[0] && cell[1] === hoverCell[1];
@@ -2497,6 +3275,7 @@
     });
   }
   button(helpBtn, "help", () => toggleHelp());
+  button(soundBtn, "sound", () => audio.toggleMute());
   button(waitBtn, "wait", () => {
     if (helpOpen) toggleHelp(false);
     else if (state.status !== "playing") tapRestart(touchMode);
@@ -2504,6 +3283,7 @@
   });
   button(restartBtn, "restart", () => {
     const now = performance.now();
+    audio.play("ui");
     if (state.status !== "playing" || state.turn === 0 || now < confirmUntil) {
       start(freshSeed());
       return;
