@@ -30,6 +30,10 @@
 <button id="restartbtn" class="tap" type="button" aria-label="重來"></button>
 <button id="helpbtn" class="tap" type="button" aria-label="說明"></button>
 <button id="soundbtn" class="tap" type="button" aria-label="聲音" aria-pressed="true"></button>
+<button id="boon0" class="tap" type="button" aria-label="上光 1"></button>
+<button id="boon1" class="tap" type="button" aria-label="上光 2"></button>
+<button id="boon2" class="tap" type="button" aria-label="上光 3"></button>
+<button id="endlessbtn" class="tap" type="button" aria-label="繼續無盡"></button>
 <div id="safe"></div>
 <div id="status" class="mirror" aria-live="polite">載入中</div>
 <div id="tide" class="mirror" aria-live="polite"></div>
@@ -49,6 +53,95 @@
     return Math.floor(rngNext(r) * n);
   }
 
+  // src/sim/content.js
+  var ZONES = [
+    { id: 1, name: "\u7D19\u91CE", from: 1, to: 4 },
+    { id: 2, name: "\u93E1\u5ECA", from: 5, to: 8 },
+    { id: 3, name: "\u6F6E\u5FC3", from: 9, to: 12 }
+  ];
+  var FLOORS_V5 = 12;
+  var TEMPLATES = {
+    1: [
+      [".......", ".#.#.#.", ".......", ".#...#.", ".......", ".#.#.#.", "......."],
+      // 柱陣
+      [".......", "..#....", ".....#.", ".......", ".#.....", "....#..", "......."],
+      // 散石
+      [".......", ".......", "..#.#..", ".......", "..#.#..", ".......", "......."],
+      // 四柱
+      [".......", ".##....", ".#.....", ".......", ".....#.", "....##.", "......."],
+      // 對角
+      [".......", ".#.....", "..#....", ".......", "....#..", ".....#.", "......."],
+      // 斜列
+      [".......", "..##...", ".......", ".......", ".......", "...##..", "......."]
+      // 短牆
+    ],
+    2: [
+      [".......", ".###...", ".......", "...###.", ".......", ".###...", "......."],
+      // 長廊
+      [".......", ".##.##.", ".#...#.", ".......", ".#...#.", ".##.##.", "......."],
+      // 回字
+      [".......", "...#...", "...#...", ".#...#.", "...#...", "...#...", "......."],
+      // 十字
+      ["...#...", "...#...", ".......", "...#...", ".......", "...#...", "...#..."],
+      // 雙室
+      [".......", ".#.#.#.", ".#.#.#.", ".......", ".#.#.#.", ".#.#.#.", "......."],
+      // 柵欄
+      [".......", ".##....", "..##...", ".......", "...##..", "....##.", "......."]
+      // 階梯
+    ],
+    3: [
+      [".......", "..#.#..", ".#...#.", ".......", ".#...#.", "..#.#..", "......."],
+      // 心室
+      [".......", ".#.....", ".#..##.", ".......", ".##..#.", ".....#.", "......."],
+      // 風車
+      [".......", ".###...", ".#.....", ".......", ".....#.", "...###.", "......."],
+      // 雙弧
+      [".......", "...#...", ".......", ".#.#.#.", ".......", "...#...", "......."],
+      // 中柱
+      ["#.....#", ".......", "..#.#..", ".......", "..#.#..", ".......", "#.....#"],
+      // 碎島
+      [".......", ".#.#.#.", ".......", "..#.#..", ".......", ".#.#.#.", "......."]
+      // 閘
+    ]
+  };
+  function templateWalls(tpl, t) {
+    const n = 7, out = new Array(n * n).fill(0);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        if (tpl[y][x] !== "#") continue;
+        let X2 = x, Y2 = y;
+        for (let r = 0; r < (t & 3); r++) {
+          const nx = n - 1 - Y2;
+          Y2 = X2;
+          X2 = nx;
+        }
+        if (t & 4) X2 = n - 1 - X2;
+        out[Y2 * n + X2] = 1;
+      }
+    }
+    return out;
+  }
+  var BOONS = [
+    { id: "paper", name: "\u539A\u7D19", desc: "\u751F\u547D\u4E0A\u9650 +1\uFF0C\u4E26\u56DE 1 \u9EDE", max: 2 },
+    { id: "ink", name: "\u56DE\u58A8", desc: "\u56DE\u6EFF\u751F\u547D", max: 99, heal: true },
+    { id: "dense", name: "\u6FC3\u58A8", desc: "\u80FD\u91CF\u4E0A\u9650 +1", max: 2 },
+    { id: "store", name: "\u9577\u84C4", desc: "\u7B49\u5F85\u4E00\u5F8B\u80FD\u91CF +1", max: 1 },
+    { id: "pierce", name: "\u7834\u76FE", desc: "\u885D\u523A\u53EF\u5F9E\u6B63\u9762\u7A7F\u6BBA\u76FE\u5175", max: 1 },
+    { id: "trail", name: "\u9918\u5149", desc: "\u885D\u523A\u8DEF\u5F91\u7559\u5149\u75D5\u4E00\u56DE\u5408\uFF0C\u6575\u4EBA\u8E0F\u5165\u5373\u6B7B", max: 1 },
+    { id: "echo", name: "\u56DE\u97FF", desc: "\u4E00\u6B21\u885D\u523A\u6BBA 2 \u96BB\u4EE5\u4E0A\uFF0C\u9000\u56DE 1 \u80FD\u91CF", max: 1 },
+    { id: "film", name: "\u8584\u819C", desc: "\u6BCF\u5C64\u7B2C\u4E00\u6B21\u53D7\u50B7\u7121\u6548", max: 1 },
+    { id: "ebb", name: "\u7DE9\u6F6E", desc: "\u6697\u6F6E\u665A 1 \u56DE\u5408\u958B\u59CB\uFF0C\u6BCF\u5708\u518D\u6162 1 \u56DE\u5408", max: 1 },
+    { id: "flame", name: "\u70C8\u7130", desc: "\u71C8\u7C60\u7206\u70B8\u7BC4\u570D\u8B8A 3\xD73", max: 1 },
+    { id: "magnet", name: "\u78C1\u77F3", desc: "\u885D\u523A\u505C\u4E0B\u6642\u5438\u5165\u9130\u683C\u788E\u7247", max: 1 },
+    { id: "recoil", name: "\u5F8C\u5EA7", desc: "\u885D\u523A\u505C\u4E0B\u6642\u9707\u9000\u9130\u683C\u6575\u4EBA\u4E26\u4F7F\u5176\u6688 1 \u56DE\u5408", max: 1 }
+  ];
+  var BOON = Object.fromEntries(BOONS.map((b) => [b.id, b]));
+  var COST = { C: 1, d: 0.5, T: 2, S: 2, G: 2, D: 2, N: 3 };
+  var NEST_CD = 4;
+  var NEST_ODDS = [50, 90];
+  var ENEMY_CAP = 12;
+  var MIRROR_CAP = 8;
+
   // src/sim/state.js
   var W = 7;
   var H = 7;
@@ -58,12 +151,26 @@
   var MIN_SPAWN_DIST = 3;
   var DIRS = { U: [0, -1], R: [1, 0], D: [0, 1], L: [-1, 0] };
   var DIR_KEYS = ["U", "R", "D", "L"];
-  var ACTIONS = ["U", "D", "L", "R", "SU", "SD", "SL", "SR", "W"];
+  var ACTIONS = ["U", "D", "L", "R", "SU", "SD", "SL", "SR", "W", "P0", "P1", "P2", "E"];
   var inBounds = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
   var isWall = (s, x, y) => s.walls[y * W + x] === 1;
   var enemyAt = (s, x, y) => s.enemies.find((e) => e.x === x && e.y === y) || null;
+  var objAt = (s, x, y) => s.obj ? s.obj[y * W + x] : 0;
+  var isMirror = (o) => o === "/" || o === "\\";
+  var solid = (s, x, y) => isWall(s, x, y) || !!s.obj && !!s.obj[y * W + x] && s.obj[y * W + x] !== "G";
+  var BEND = { "/": { R: "U", U: "R", L: "D", D: "L" }, "\\": { R: "D", D: "R", L: "U", U: "L" } };
+  var mirrorBend = (o, d) => BEND[o][d];
+  function gateOther(s, x, y) {
+    if (!s.obj) return null;
+    for (let i = 0; i < W * H; i++) if (s.obj[i] === "G" && i !== y * W + x) return [i % W, (i - i % W) / W];
+    return null;
+  }
+  var hasBoon = (s, id) => !!s.boons && s.boons.includes(id);
+  var boonCount = (s, id) => s.boons ? s.boons.filter((b) => b === id).length : 0;
+  var zoneOf = (floor) => floor <= 4 ? 1 : floor <= 8 ? 2 : 3;
+  var zoneName = (s) => ZONES[(s.zone || zoneOf(s.floor)) - 1].name;
   var VARIANTS = ["A", "B", "C"];
-  var DEFAULT_RULES = { variant: "B", t0: 8, k: 5, shields: 2, facing: "last", chain: true, tideFull: true, extra: 1, tideStop: false, prismMax: 0, prismMode: 1 };
+  var DEFAULT_RULES = { variant: "B", t0: 7, k: 5, shields: 2, facing: "last", chain: true, tideFull: true, extra: 0, tideStop: false, prismMax: 0, prismMode: 1, content: true };
   var PRISM_LIMIT = 6;
   var PRISM_TURN_CAP = 8;
   var DEFAULT_VARIANT = DEFAULT_RULES.variant;
@@ -81,6 +188,7 @@
   function newGame(seed, opts) {
     const o = Object.assign({}, DEFAULT_RULES, opts || {});
     const int = (v, d) => Number.isInteger(v) && v >= 0 ? v : d;
+    const content = o.content !== false && !(o.prismMax > 0) && o.tideStop !== true;
     const s = {
       seed: seed >>> 0,
       rng: { s: seed >>> 0 },
@@ -97,6 +205,28 @@
       prismMode: o.prismMode === 2 ? 2 : 1,
       prisms: [],
       // 折射點，由舊到新：{ x, y, d }
+      content,
+      // v0.5 內容擴充
+      floors: content ? FLOORS_V5 : FLOORS,
+      // 通關層數
+      endless: false,
+      // 通關後選了「繼續無盡」
+      zone: 1,
+      // 這一層的區（1–3）
+      maxHp: MAX_HP,
+      maxEnergy: MAX_ENERGY,
+      obj: null,
+      // 物件（content 才有）
+      boons: [],
+      // 已拿的上光（id，可疊的會重複）
+      offer: null,
+      // 正在選的三個上光（status = 'choosing' 或通關後可繼續無盡時）
+      score: 0,
+      kills: 0,
+      filmUsed: false,
+      // 薄膜：這一層已經擋過一次
+      trail: [],
+      // 餘光：這一回合衝刺留下的光痕格 [x, y]
       chaining: false,
       // 連鎖狀態：這一回合還沒結束，玩家可再免費衝刺一次或按等待結束
       chainSeg: 0,
@@ -116,7 +246,7 @@
       shards: [],
       nextId: 1,
       status: "playing",
-      // playing | won | lost
+      // playing | choosing（選上光）| won | lost
       death: null,
       // { turn, floor, by }
       log: []
@@ -133,7 +263,7 @@
       for (const k of DIR_KEYS) {
         const nx = x + DIRS[k][0];
         const ny = y + DIRS[k][1];
-        if (!inBounds(nx, ny) || isWall(s, nx, ny)) continue;
+        if (!inBounds(nx, ny) || solid(s, nx, ny)) continue;
         if (dist[ny * W + nx] !== -1) continue;
         if (blocked && blocked(nx, ny)) continue;
         dist[ny * W + nx] = dist[y * W + x] + 1;
@@ -145,11 +275,12 @@
   function allOpenCellsConnected(s) {
     const dist = bfs(s, s.px, s.py, null);
     for (let i = 0; i < W * H; i++) {
-      if (s.walls[i] === 0 && dist[i] === -1) return false;
+      if (!solid(s, i % W, (i - i % W) / W) && dist[i] === -1) return false;
     }
     return true;
   }
   function genFloor(s) {
+    if (s.content) return genFloorV5(s);
     for (; ; ) {
       const walls = new Array(W * H).fill(0);
       const count = 3 + rngInt(s.rng, 3);
@@ -185,6 +316,18 @@
   }
   function computeIntents(s) {
     const toPlayer = bfs(s, s.px, s.py, null);
+    if (s.content) {
+      const aim2 = aimMap(s);
+      for (const e of s.enemies) {
+        if (e.fresh) e.intent = { k: "wake" };
+        else if (e.stun) e.intent = { k: "stun" };
+        else if (e.type === "T") e.intent = turretIntentV5(s, e, aim2);
+        else if (e.type === "N") e.intent = nestIntent(s, e, toPlayer);
+        else e.intent = e.type === "G" && chargeIntent(s, e) || chaserIntent(s, e, toPlayer);
+        if (e.type === "S" && s.facing === "intent") e.face = intentDir(e, e.intent) || e.face;
+      }
+      return;
+    }
     for (const e of s.enemies) {
       e.intent = e.type === "T" ? turretIntent(s, e) : chaserIntent(s, e, toPlayer);
       if (e.type === "S" && s.facing === "intent") e.face = intentDir(e, e.intent);
@@ -209,21 +352,21 @@
     const vy = dy > 0 ? "D" : "U";
     const pref = Math.abs(dx) >= Math.abs(dy) ? [hx, vy] : [vy, hx];
     const order = pref.concat(DIR_KEYS.filter((k) => !pref.includes(k)));
-    let best = null;
+    let best2 = null;
     let bestD = Infinity;
     for (const k of order) {
       const nx = e.x + DIRS[k][0];
       const ny = e.y + DIRS[k][1];
-      if (!inBounds(nx, ny) || isWall(s, nx, ny)) continue;
+      if (!inBounds(nx, ny) || solid(s, nx, ny)) continue;
       if (stay && shunned(s, nx, ny) && !(nx === s.px && ny === s.py)) continue;
       const d = toPlayer[ny * W + nx];
       if (d === -1) continue;
       if (d < bestD) {
         bestD = d;
-        best = { k: "move", x: nx, y: ny };
+        best2 = { k: "move", x: nx, y: ny };
       }
     }
-    return best || { k: "none" };
+    return best2 || { k: "none" };
   }
   function lineToPlayer(s, x, y) {
     if (x === s.px && y === s.py) return null;
@@ -292,6 +435,7 @@
     return { x: cx, y: cy };
   }
   function dashPath(s, dir, o) {
+    if (s.obj) return dashPathV5(s, dir);
     let d = dir;
     const cells = [];
     const dirs = [];
@@ -332,22 +476,368 @@
     return { cells, dirs, kills, turns, blocked, tide, halt };
   }
   function isLegal(s, a) {
+    if (typeof a !== "string") return false;
+    if (s.status === "choosing") return a.length === 2 && a[0] === "P" && !!s.offer && Number(a[1]) >= 0 && Number(a[1]) < s.offer.length;
+    if (s.status === "won") return a === "E" && s.content && !s.endless && !!s.offer;
     if (s.status !== "playing") return false;
     if (a === "W") return true;
-    if (typeof a !== "string") return false;
     if (a.length === 1 && DIRS[a]) {
       if (s.chaining) return false;
       const x = s.px + DIRS[a][0];
       const y = s.py + DIRS[a][1];
-      return inBounds(x, y) && !isWall(s, x, y) && !enemyAt(s, x, y);
+      return inBounds(x, y) && !solid(s, x, y) && !enemyAt(s, x, y);
     }
     if (a.length === 2 && a[0] === "S" && DIRS[a[1]]) {
-      return (s.chaining || s.energy > 0) && dashPath(s, a[1]).cells.length > 0;
+      if (!s.chaining && s.energy <= 0) return false;
+      const p = dashPath(s, a[1]);
+      return p.cells.length > 0 || !!p.bump;
     }
     return false;
   }
   function legalActions(s) {
     return ACTIONS.filter((a) => isLegal(s, a));
+  }
+  function traceLine(s, x, y, dir, stopAtEnemy) {
+    const cells = [], dirs = [];
+    let d = dir, end = null, turns = 0;
+    let cx = x + DIRS[d][0], cy = y + DIRS[d][1];
+    for (let guard = 0; guard < 80; guard++) {
+      if (!inBounds(cx, cy) || isWall(s, cx, cy)) break;
+      const o = objAt(s, cx, cy);
+      if (o === "K") {
+        end = { k: "crack", x: cx, y: cy };
+        break;
+      }
+      if (o === "L") {
+        end = { k: "lamp", x: cx, y: cy };
+        break;
+      }
+      if (stopAtEnemy && enemyAt(s, cx, cy)) break;
+      if (isMirror(o) && turns >= MIRROR_CAP) break;
+      cells.push([cx, cy]);
+      dirs.push(d);
+      if (isMirror(o)) {
+        d = mirrorBend(o, d);
+        turns++;
+      }
+      cx += DIRS[d][0];
+      cy += DIRS[d][1];
+    }
+    return { cells, dirs, end };
+  }
+  function blastPlan(s, starts) {
+    const flame = hasBoon(s, "flame");
+    const lamps = [], cells = [], cracks = [], victims = [];
+    const has = (list, x, y) => list.some((c) => c[0] === x && c[1] === y);
+    const queue2 = starts.map((c) => [c[0], c[1]]);
+    while (queue2.length) {
+      const [x, y] = queue2.shift();
+      if (has(lamps, x, y)) continue;
+      lamps.push([x, y]);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy || !flame && dx && dy) continue;
+          const ax = x + dx, ay = y + dy;
+          if (!inBounds(ax, ay) || isWall(s, ax, ay)) continue;
+          const o = objAt(s, ax, ay);
+          if (o === "L") {
+            queue2.push([ax, ay]);
+            continue;
+          }
+          if (!has(cells, ax, ay)) cells.push([ax, ay]);
+          if (o === "K" && !has(cracks, ax, ay)) cracks.push([ax, ay]);
+          const e = enemyAt(s, ax, ay);
+          if (e && !victims.includes(e)) victims.push(e);
+        }
+      }
+    }
+    return { lamps, cells, cracks, victims };
+  }
+  function dashPathV5(s, dir) {
+    const pierce = hasBoon(s, "pierce");
+    const run = (limit) => {
+      let d = dir, x = s.px, y = s.py, mirrors = 0;
+      const r2 = { cells: [], dirs: [], pathKills: [], turns: [], hit: [], blocked: null, bump: null, warp: null, stop: "wall" };
+      for (let guard = 0; guard < 80; guard++) {
+        if (r2.cells.length >= limit) {
+          r2.stop = "mirror";
+          break;
+        }
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (!inBounds(nx, ny)) {
+          r2.stop = "edge";
+          break;
+        }
+        if (isWall(s, nx, ny)) {
+          r2.stop = "wall";
+          break;
+        }
+        const o = objAt(s, nx, ny);
+        if (o === "K") {
+          r2.bump = [nx, ny];
+          r2.stop = "crack";
+          break;
+        }
+        const e = enemyAt(s, nx, ny);
+        if (e && e.type === "S" && e.face === OPPOSITE[d] && !pierce && !r2.pathKills.includes(e)) {
+          r2.blocked = e;
+          r2.stop = "shield";
+          break;
+        }
+        if (isMirror(o) && mirrors >= MIRROR_CAP) {
+          r2.stop = "mirror";
+          break;
+        }
+        r2.cells.push([nx, ny]);
+        r2.dirs.push(d);
+        if (e && !r2.pathKills.includes(e)) r2.pathKills.push(e);
+        x = nx;
+        y = ny;
+        if (o === "L" && !r2.hit.some((c) => c[0] === x && c[1] === y)) r2.hit.push([x, y]);
+        if (isMirror(o)) {
+          const nd = mirrorBend(o, d);
+          r2.turns.push({ i: r2.cells.length - 1, x, y, from: d, dir: nd });
+          d = nd;
+          mirrors++;
+        } else if (o === "G" && !r2.warp) {
+          const g = gateOther(s, x, y);
+          if (g) {
+            r2.cells.push(g);
+            r2.dirs.push(d);
+            r2.warp = { i: r2.cells.length - 1, from: [x, y], to: g };
+            x = g[0];
+            y = g[1];
+            const e2 = enemyAt(s, x, y);
+            if (e2 && !r2.pathKills.includes(e2)) r2.pathKills.push(e2);
+          }
+        }
+      }
+      return r2;
+    };
+    let r = run(Infinity);
+    let n = r.cells.length;
+    while (n > 0 && isMirror(objAt(s, r.cells[n - 1][0], r.cells[n - 1][1]))) n--;
+    if (n < r.cells.length) r = run(n);
+    const plan = blastPlan(s, r.hit);
+    const blastKills = plan.victims.filter((e) => !r.pathKills.includes(e));
+    const cracks = plan.cracks.filter((c) => !r.bump || c[0] !== r.bump[0] || c[1] !== r.bump[1]);
+    return {
+      cells: r.cells,
+      dirs: r.dirs,
+      kills: r.pathKills.concat(blastKills),
+      pathKills: r.pathKills,
+      blastKills,
+      turns: r.turns,
+      blocked: r.blocked,
+      tide: false,
+      halt: null,
+      bump: r.bump,
+      warp: r.warp,
+      lamps: plan.lamps,
+      blast: plan.cells,
+      cracks,
+      stop: r.stop
+    };
+  }
+  function aimMap(s) {
+    const out = new Array(W * H).fill(null);
+    if (!s.enemies.some((e) => e.type === "T")) return out;
+    for (let i = 0; i < W * H; i++) {
+      const x = i % W, y = (i - x) / W;
+      if (solid(s, x, y) || x === s.px && y === s.py) continue;
+      let best2 = null, bestI = Infinity;
+      for (const k of DIR_KEYS) {
+        const tr = traceLine(s, x, y, k, false);
+        const at = tr.cells.findIndex((c) => c[0] === s.px && c[1] === s.py);
+        if (at !== -1 && at < bestI) {
+          bestI = at;
+          best2 = { dir: k, tr };
+        }
+      }
+      out[i] = best2;
+    }
+    return out;
+  }
+  function turretIntentV5(s, e, aim2) {
+    const a = aim2[e.y * W + e.x];
+    if (a) return { k: "fire", dir: a.dir, cells: a.tr.cells, dirs: a.tr.dirs, hit: a.tr.end };
+    const fromMe = bfs(s, e.x, e.y, (x, y) => x === s.px && y === s.py);
+    let target = -1;
+    for (let i = 0; i < W * H; i++) {
+      if (fromMe[i] <= 0 || !aim2[i]) continue;
+      if (target === -1 || fromMe[i] < fromMe[target]) target = i;
+    }
+    if (target === -1) return { k: "none" };
+    return { k: "move", ...firstStep(fromMe, target) };
+  }
+  function chargeIntent(s, e) {
+    let best2 = null, bestI = Infinity;
+    for (const k of DIR_KEYS) {
+      const tr = traceLine(s, e.x, e.y, k, true);
+      const at = tr.cells.findIndex((c) => c[0] === s.px && c[1] === s.py);
+      if (at !== -1 && at < bestI) {
+        bestI = at;
+        best2 = { k: "charge", dir: k, cells: tr.cells, dirs: tr.dirs, hit: tr.end };
+      }
+    }
+    return best2;
+  }
+  var freeCell = (s, x, y) => inBounds(x, y) && !solid(s, x, y) && !enemyAt(s, x, y) && !(x === s.px && y === s.py);
+  function nestSpawnCell(s, e, toPlayer, prefer) {
+    if (prefer && freeCell(s, prefer[0], prefer[1])) return prefer;
+    let best2 = null, bestD = Infinity;
+    for (const k of DIR_KEYS) {
+      const nx = e.x + DIRS[k][0], ny = e.y + DIRS[k][1];
+      if (!freeCell(s, nx, ny)) continue;
+      const d = toPlayer ? toPlayer[ny * W + nx] : 0;
+      if (d === -1) continue;
+      if (d < bestD) {
+        bestD = d;
+        best2 = [nx, ny];
+      }
+    }
+    return best2;
+  }
+  function nestIntent(s, e, toPlayer) {
+    const it = { k: "spawn", cd: e.cd };
+    if (e.cd <= 1 && s.enemies.length < ENEMY_CAP) {
+      const c = nestSpawnCell(s, e, toPlayer, null);
+      if (c) {
+        it.x = c[0];
+        it.y = c[1];
+      }
+    }
+    return it;
+  }
+  function startDanger(s) {
+    const on = (cells) => cells.some((c) => c[0] === s.px && c[1] === s.py);
+    for (const e of s.enemies) {
+      const it = e.intent;
+      if (!it || it.k !== "fire" && it.k !== "charge") continue;
+      if (on(it.cells)) return true;
+      if (it.hit && it.hit.k === "lamp" && on(blastPlan(s, [[it.hit.x, it.hit.y]]).cells)) return true;
+    }
+    return false;
+  }
+  function objectPlan(s, zone) {
+    const f = s.floor, r = s.rng, plan = [];
+    const lamps = f < 2 ? 0 : 1 + rngInt(r, 2);
+    if (zone === 1) {
+      const cracks = f === 1 ? 2 : 1 + rngInt(r, 2);
+      for (let i = 0; i < cracks; i++) plan.push("K");
+      for (let i = 0; i < Math.min(lamps, 4 - cracks + 1); i++) plan.push("L");
+    } else if (zone === 2) {
+      const mirrors = f === 5 ? 2 : 1 + rngInt(r, 2);
+      for (let i = 0; i < mirrors; i++) plan.push(rngInt(r, 2) ? "/" : "\\");
+      for (let i = 0; i < lamps; i++) plan.push("L");
+      if (plan.length < 4 && rngInt(r, 2)) plan.push("K");
+    } else {
+      if (f === 9 || s.endless || rngInt(r, 100) < 75) plan.push("G", "G");
+      plan.push(rngInt(r, 2) ? "/" : "\\");
+      for (let i = 0; i < lamps && plan.length < 5; i++) plan.push("L");
+      if (plan.length < 5 && rngInt(r, 2)) plan.push("K");
+    }
+    return plan;
+  }
+  function composeEnemies(s) {
+    const f = s.floor, r = s.rng, types = [];
+    let budget = 2 + f + s.extra;
+    const add = (t) => {
+      types.push(t);
+      budget -= COST[t];
+    };
+    const cap = { T: f < 6 ? 1 : 2, S: Math.min(s.shields, 2), G: 2, D: 2 };
+    const from = { T: 2, S: 3, G: 5, D: 9 };
+    const count = (t) => types.filter((q) => q === t).length;
+    const maxCount = s.endless ? ENEMY_CAP - 1 : 9;
+    add("C");
+    if (!s.endless) {
+      for (const t of ["T", "S", "G", "D"]) if (f === from[t] && cap[t] > 0) add(t);
+    }
+    if (f >= 7 && (s.endless || rngInt(r, 100) < (f < 9 ? NEST_ODDS[0] : NEST_ODDS[1]))) add("N");
+    while (budget >= 1 && types.length < maxCount) {
+      const pool = ["C", "C"];
+      if (budget >= 2) {
+        for (const t of ["T", "S", "G", "D"]) if (f >= from[t] && count(t) < cap[t]) pool.push(t);
+      }
+      add(pool[rngInt(r, pool.length)]);
+    }
+    return types.sort((a, b) => "CDGSTN".indexOf(a) - "CDGSTN".indexOf(b));
+  }
+  function genFloorV5(s) {
+    const r = s.rng, pi = s.py * W + s.px;
+    s.zone = s.endless ? 1 + rngInt(r, 3) : zoneOf(s.floor);
+    for (; ; ) {
+      const walls = templateWalls(TEMPLATES[s.zone][rngInt(r, TEMPLATES[s.zone].length)], rngInt(r, 8));
+      for (let t = rngInt(r, 3); t > 0; t--) {
+        if (rngInt(r, 2)) walls[rngInt(r, W * H)] = 1;
+        else {
+          const ws = [];
+          for (let i = 0; i < W * H; i++) if (walls[i]) ws.push(i);
+          if (ws.length) walls[ws[rngInt(r, ws.length)]] = 0;
+        }
+      }
+      walls[pi] = 0;
+      const obj = new Array(W * H).fill(0);
+      let ok = true, gate = -1;
+      for (const k of objectPlan(s, s.zone)) {
+        let placed = false;
+        for (let tries = 0; tries < 40 && !placed; tries++) {
+          const i = rngInt(r, W * H), x = i % W, y = (i - x) / W;
+          if (walls[i] || obj[i] || i === pi) continue;
+          const dist = Math.abs(x - s.px) + Math.abs(y - s.py);
+          if (k !== "G" && dist < 2) continue;
+          if (isMirror(k) && ring(x, y) < 1) continue;
+          if (k === "G" && gate !== -1 && Math.abs(x - gate % W) + Math.abs(y - Math.floor(gate / W)) < 3) continue;
+          obj[i] = k;
+          if (k === "G") gate = i;
+          placed = true;
+        }
+        if (!placed) {
+          ok = false;
+          break;
+        }
+      }
+      s.walls = walls;
+      s.obj = obj;
+      if (!ok || !allOpenCellsConnected(s)) continue;
+      let open = 0;
+      for (let i = 0; i < W * H; i++) if (!solid(s, i % W, (i - i % W) / W)) open++;
+      if (open >= 30) break;
+    }
+    const types = composeEnemies(s);
+    s.shards = [];
+    s.prisms = [];
+    s.trail = [];
+    s.filmUsed = false;
+    s.dark = 0;
+    s.floorTurn = 0;
+    const firstId = s.nextId;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      s.enemies = [];
+      s.nextId = firstId;
+      for (const type of types) {
+        for (let tries = 0; tries < 400; tries++) {
+          const x = rngInt(r, W), y = rngInt(r, H);
+          if (solid(s, x, y) || objAt(s, x, y) || enemyAt(s, x, y)) continue;
+          if (Math.abs(x - s.px) + Math.abs(y - s.py) < MIN_SPAWN_DIST) continue;
+          const e = { id: s.nextId++, type, x, y, face: null, intent: null };
+          if (type === "N") e.cd = NEST_CD;
+          s.enemies.push(e);
+          break;
+        }
+      }
+      computeIntents(s);
+      for (const e of s.enemies) if (e.type === "S") e.face = intentDir(e, e.intent) || "D";
+      if (s.enemies.length && !startDanger(s)) break;
+    }
+  }
+  function makeOffer(s) {
+    const pool = BOONS.filter((b) => boonCount(s, b.id) < b.max && !(b.heal && s.hp >= s.maxHp)).map((b) => b.id);
+    const out = [];
+    while (out.length < 3 && pool.length) out.push(pool.splice(rngInt(s.rng, pool.length), 1)[0]);
+    if (!out.length) out.push("ink");
+    return out;
   }
 
   // src/sim/step.js
@@ -380,7 +870,22 @@
       py: s.py,
       walls: s.walls,
       // 同一層內不變；換層時 genFloor 會換新陣列
-      enemies: s.enemies.map((e) => ({ id: e.id, type: e.type, x: e.x, y: e.y, face: e.face, intent: e.intent })),
+      content: s.content,
+      floors: s.floors,
+      endless: s.endless,
+      zone: s.zone,
+      maxHp: s.maxHp,
+      maxEnergy: s.maxEnergy,
+      obj: s.obj,
+      // 要變就換新陣列（setObj）
+      boons: s.boons,
+      offer: s.offer,
+      score: s.score,
+      kills: s.kills,
+      filmUsed: s.filmUsed,
+      trail: s.trail,
+      enemies: s.enemies.map((e) => Object.assign({}, e)),
+      // intent 不就地修改，共用即可
       shards: s.shards.map((c) => ({ x: c.x, y: c.y })),
       nextId: s.nextId,
       status: s.status,
@@ -390,6 +895,7 @@
   }
   function step(state2, action) {
     if (!isLegal(state2, action)) return state2;
+    if (state2.content) return stepV5(state2, action);
     const s = cloneState(state2);
     const events = [];
     const hurt = (by) => {
@@ -506,12 +1012,330 @@
     s.log.push(entry);
     return s;
   }
+  function stepV5(state2, action) {
+    const s = cloneState(state2);
+    const events = [];
+    const entry = { turn: s.turn, floor: state2.floor, action, legal: legalActions(state2).length, events, seg: 0 };
+    if (state2.status === "won") {
+      s.endless = true;
+      s.status = "choosing";
+      events.push({ type: "endless" });
+      s.log.push(entry);
+      return s;
+    }
+    if (state2.status === "choosing") {
+      const id = s.offer[Number(action[1])];
+      s.boons = s.boons.concat(id);
+      if (id === "paper") {
+        s.maxHp++;
+        s.hp = Math.min(s.maxHp, s.hp + 1);
+      }
+      if (id === "ink") s.hp = s.maxHp;
+      if (id === "dense") s.maxEnergy++;
+      if (id === "ebb") {
+        s.t0 += 1;
+        s.k += 1;
+      }
+      s.offer = null;
+      s.status = "playing";
+      s.floor++;
+      events.push({ type: "boon", id });
+      genFloor(s);
+      events.push({ type: "floor", floor: s.floor });
+      s.log.push(entry);
+      return s;
+    }
+    const setObj = (x, y, v) => {
+      if (s.obj === state2.obj) s.obj = s.obj.slice();
+      s.obj[y * W + x] = v;
+    };
+    const hurt = (by) => {
+      if (s.status !== "playing") return;
+      if (hasBoon(s, "film") && !s.filmUsed) {
+        s.filmUsed = true;
+        events.push({ type: "film", by });
+        return;
+      }
+      s.hp--;
+      events.push({ type: "hurt", by, hp: s.hp });
+      if (s.hp <= 0) {
+        s.status = "lost";
+        s.death = { turn: s.turn, floor: s.floor, by };
+        events.push({ type: "death", by });
+      }
+    };
+    const addShard = (x, y) => {
+      if (!s.shards.some((c) => c.x === x && c.y === y)) s.shards.push({ x, y });
+    };
+    const free = (x, y) => inBounds(x, y) && !solid(s, x, y) && !enemyAt(s, x, y) && !(x === s.px && y === s.py);
+    const kill = (e, via) => {
+      if (!s.enemies.includes(e)) return;
+      s.enemies = s.enemies.filter((q) => q !== e);
+      events.push({ type: "kill", enemy: e.type, x: e.x, y: e.y, id: e.id, via });
+      s.kills++;
+      s.score += 10;
+      if (e.type !== "d") addShard(e.x, e.y);
+      if (e.type === "D") {
+        const spots = [];
+        if (free(e.x, e.y)) spots.push([e.x, e.y]);
+        for (const k of DIR_KEYS) {
+          const c = [e.x + DIRS[k][0], e.y + DIRS[k][1]];
+          if (spots.length < 2 && free(c[0], c[1])) spots.push(c);
+        }
+        for (const c of spots) s.enemies.push({ id: s.nextId++, type: "d", x: c[0], y: c[1], face: null, intent: { k: "wake" }, fresh: true });
+        if (spots.length) events.push({ type: "split", x: e.x, y: e.y, cells: spots });
+      }
+    };
+    const enemyBlast = (x, y, by) => {
+      if (objAt(s, x, y) !== "L") return;
+      const plan = blastPlan(s, [[x, y]]);
+      for (const c of plan.lamps) setObj(c[0], c[1], 0);
+      for (const c of plan.cracks) {
+        setObj(c[0], c[1], 0);
+        events.push({ type: "crack", x: c[0], y: c[1], by: "blast", shard: false });
+      }
+      events.push({ type: "blast", lamps: plan.lamps, cells: plan.cells, by });
+      for (const e of plan.victims) kill(e, "blast");
+      if (plan.cells.some((c) => c[0] === s.px && c[1] === s.py)) hurt("B");
+    };
+    const cont = state2.chaining;
+    if (!cont) s.turn++;
+    entry.turn = s.turn;
+    entry.seg = cont ? state2.chainSeg : 0;
+    s.chaining = false;
+    const touched = [[s.px, s.py]];
+    const oldShards = s.shards;
+    s.shards = [];
+    let picked = 0, dashKills = 0, endCell = null;
+    if (cont && action === "W") {
+      events.push({ type: "chainend", segs: state2.chainSeg });
+    } else if (action.length === 1 && action !== "W") {
+      s.px += DIRS[action][0];
+      s.py += DIRS[action][1];
+      touched.push([s.px, s.py]);
+    } else if (action[0] === "S") {
+      if (!cont) s.energy--;
+      s.chainSeg++;
+      const path = dashPath(s, action[1]);
+      for (const c of path.cells) touched.push(c);
+      for (const t of path.turns) events.push({ type: "mirror", x: t.x, y: t.y, from: t.from, dir: t.dir });
+      if (path.warp) events.push({ type: "warp", from: path.warp.from, to: path.warp.to });
+      if (path.cells.length) {
+        const end = path.cells[path.cells.length - 1];
+        s.px = end[0];
+        s.py = end[1];
+      }
+      endCell = [s.px, s.py];
+      if (path.bump) {
+        setObj(path.bump[0], path.bump[1], 0);
+        events.push({ type: "crack", x: path.bump[0], y: path.bump[1], by: "dash", shard: true });
+        addShard(path.bump[0], path.bump[1]);
+      }
+      if (path.lamps.length) {
+        for (const c of path.lamps) setObj(c[0], c[1], 0);
+        for (const c of path.cracks) {
+          setObj(c[0], c[1], 0);
+          events.push({ type: "crack", x: c[0], y: c[1], by: "blast", shard: false });
+        }
+        events.push({ type: "blast", lamps: path.lamps, cells: path.blast, by: "dash" });
+      }
+      const before = s.kills;
+      for (const e of path.pathKills) kill(s.enemies.find((q) => q.id === e.id), "dash");
+      for (const e of path.blastKills) kill(s.enemies.find((q) => q.id === e.id), "blast");
+      dashKills = s.kills - before;
+      if (dashKills >= 2) {
+        s.score += dashKills * dashKills * 10;
+        events.push({ type: "score", add: dashKills * dashKills * 10, why: "multi", n: dashKills });
+        if (hasBoon(s, "echo") && s.energy < s.maxEnergy) {
+          s.energy++;
+          events.push({ type: "echo", energy: s.energy });
+        }
+      }
+      if (hasBoon(s, "recoil")) {
+        for (const k of DIR_KEYS) {
+          const e = enemyAt(s, s.px + DIRS[k][0], s.py + DIRS[k][1]);
+          if (!e) continue;
+          const from = [e.x, e.y], tx = e.x + DIRS[k][0], ty2 = e.y + DIRS[k][1];
+          if (e.type !== "N" && free(tx, ty2)) {
+            e.x = tx;
+            e.y = ty2;
+          }
+          e.stun = 1;
+          e.intent = { k: "stun" };
+          events.push({ type: "recoil", id: e.id, from, to: [e.x, e.y] });
+        }
+      }
+      if (hasBoon(s, "trail")) {
+        const t = s.trail.slice();
+        for (const c of [[state2.px, state2.py]].concat(path.cells.slice(0, -1))) if (!(c[0] === s.px && c[1] === s.py) && !t.some((q) => q[0] === c[0] && q[1] === c[1])) t.push([c[0], c[1]]);
+        s.trail = t;
+      }
+    } else if (action === "W") {
+      const can = s.energy < s.maxEnergy && (hasBoon(s, "store") || s.variant === "B" && s.energy === 0 || s.variant === "C");
+      if (can) {
+        s.energy++;
+        events.push({ type: "charge", energy: s.energy });
+      }
+    }
+    const fresh = s.shards;
+    s.shards = [];
+    for (const c of oldShards) {
+      if (touched.some((t) => t[0] === c.x && t[1] === c.y)) {
+        s.energy = Math.min(s.maxEnergy, s.energy + 1);
+        events.push({ type: "shard", x: c.x, y: c.y, energy: s.energy });
+        picked++;
+      } else s.shards.push(c);
+    }
+    for (const c of fresh) addShard(c.x, c.y);
+    if (endCell && hasBoon(s, "magnet")) {
+      const keep = [];
+      for (const c of s.shards) {
+        if (Math.abs(c.x - s.px) + Math.abs(c.y - s.py) === 1) {
+          s.energy = Math.min(s.maxEnergy, s.energy + 1);
+          events.push({ type: "shard", x: c.x, y: c.y, energy: s.energy, magnet: true });
+        } else keep.push(c);
+      }
+      s.shards = keep;
+    }
+    if (s.chain && action[0] === "S" && picked > 0 && s.enemies.length > 0) {
+      s.chaining = true;
+      events.push({ type: "chain", seg: s.chainSeg });
+      s.log.push(entry);
+      return s;
+    }
+    s.chainSeg = 0;
+    const cleared = () => {
+      if (s.shards.length) {
+        const before = s.energy;
+        s.energy = Math.min(s.maxEnergy, s.energy + s.shards.length);
+        events.push({ type: "recycle", shards: s.shards.length, gained: s.energy - before, energy: s.energy });
+        s.shards = [];
+      }
+      s.trail = [];
+      s.score += 50;
+      s.offer = makeOffer(s);
+      if (!s.endless && s.floor >= s.floors) {
+        s.score += s.hp * 100;
+        s.status = "won";
+        events.push({ type: "win", score: s.score });
+      } else {
+        s.status = "choosing";
+        events.push({ type: "clear", floor: s.floor });
+      }
+    };
+    if (s.enemies.length === 0) {
+      cleared();
+      s.log.push(entry);
+      return s;
+    }
+    const mark = events.length;
+    const enterTrail = (e) => s.trail.some((c) => c[0] === e.x && c[1] === e.y);
+    for (const e of s.enemies.slice()) {
+      if (s.status !== "playing") break;
+      if (!s.enemies.includes(e) || e.fresh || e.stun) continue;
+      const it = e.intent;
+      if (it.k === "move") {
+        if (e.type === "S" && s.facing === "last") e.face = intentDir(e, it);
+        if (it.x === s.px && it.y === s.py) {
+          if (e.type !== "T" && e.type !== "N") hurt(e.type === "D" ? "P" : e.type === "d" ? "F" : e.type);
+        } else if (!solid(s, it.x, it.y) && !enemyAt(s, it.x, it.y)) {
+          e.x = it.x;
+          e.y = it.y;
+          if (enterTrail(e)) kill(e, "trail");
+        }
+      } else if (it.k === "fire") {
+        for (const c of it.cells) {
+          const o = enemyAt(s, c[0], c[1]);
+          if (o && o !== e) kill(o, "ray");
+          if (c[0] === s.px && c[1] === s.py) hurt("T");
+        }
+        if (it.hit && it.hit.k === "lamp") enemyBlast(it.hit.x, it.hit.y, "T");
+        else if (it.hit && objAt(s, it.hit.x, it.hit.y) === "K") {
+          setObj(it.hit.x, it.hit.y, 0);
+          events.push({ type: "crack", x: it.hit.x, y: it.hit.y, by: "ray", shard: false });
+        }
+      } else if (it.k === "charge") {
+        const from = [e.x, e.y];
+        let rest = from, full = true, dead = false, n = 0;
+        for (const c of it.cells) {
+          if (c[0] === s.px && c[1] === s.py) {
+            hurt("G");
+            full = false;
+            break;
+          }
+          if (enemyAt(s, c[0], c[1])) {
+            full = false;
+            break;
+          }
+          n++;
+          if (!isMirror(objAt(s, c[0], c[1]))) rest = c;
+          if (s.trail.some((q) => q[0] === c[0] && q[1] === c[1])) {
+            e.x = c[0];
+            e.y = c[1];
+            dead = true;
+            break;
+          }
+        }
+        if (!dead) {
+          e.x = rest[0];
+          e.y = rest[1];
+        }
+        events.push({ type: "rush", id: e.id, from, to: [e.x, e.y], n });
+        if (dead) kill(e, "trail");
+        else if (full && it.hit) {
+          if (it.hit.k === "lamp") enemyBlast(it.hit.x, it.hit.y, "G");
+          else if (objAt(s, it.hit.x, it.hit.y) === "K") {
+            setObj(it.hit.x, it.hit.y, 0);
+            events.push({ type: "crack", x: it.hit.x, y: it.hit.y, by: "rush", shard: false });
+          }
+        }
+      } else if (it.k === "spawn") {
+        if (e.cd > 1) e.cd--;
+        else if (s.enemies.length < ENEMY_CAP) {
+          const c = nestSpawnCell(s, e, null, it.x === void 0 ? null : [it.x, it.y]);
+          if (c) {
+            const id = s.nextId++;
+            s.enemies.push({ id, type: "C", x: c[0], y: c[1], face: null, intent: { k: "wake" }, fresh: true });
+            events.push({ type: "spawn", x: c[0], y: c[1], id, from: e.id });
+            e.cd = NEST_CD;
+          }
+        }
+      }
+    }
+    for (const e of s.enemies) {
+      if (e.fresh) delete e.fresh;
+      if (e.stun) delete e.stun;
+    }
+    for (let i = mark; i < events.length; i++) if (["kill", "crack", "blast", "split"].includes(events[i].type)) events[i].late = true;
+    s.trail = [];
+    if (s.status === "playing" && s.enemies.length === 0) {
+      s.floorTurn++;
+      cleared();
+      s.log.push(entry);
+      return s;
+    }
+    if (s.status === "playing") {
+      s.floorTurn++;
+      if (s.t0 > 0 && s.dark < maxDark(s) && s.floorTurn >= s.t0 + s.k * s.dark) {
+        s.dark++;
+        events.push({ type: "tide", dark: s.dark });
+      }
+      if (isDark(s, s.px, s.py)) hurt("D");
+    }
+    computeIntents(s);
+    s.log.push(entry);
+    return s;
+  }
 
   // src/sim/hash.js
   function intentStr(it) {
     if (!it) return "-";
     if (it.k === "move") return "m" + it.x + "," + it.y;
-    if (it.k === "fire") return "f" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";");
+    if (it.k === "fire") return "f" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";") + (it.hit ? ">" + it.hit.k + it.hit.x + "," + it.hit.y : "");
+    if (it.k === "charge") return "g" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";") + (it.hit ? ">" + it.hit.k + it.hit.x + "," + it.hit.y : "");
+    if (it.k === "spawn") return "p" + it.cd + (it.x === void 0 ? "" : "@" + it.x + "," + it.y);
+    if (it.k === "wake") return "w";
+    if (it.k === "stun") return "s";
     return "n";
   }
   function serialize(s) {
@@ -532,13 +1356,13 @@
       s.px,
       s.py,
       s.walls.join(""),
-      s.enemies.map((e) => e.id + e.type + e.x + "," + e.y + (e.face || "-") + intentStr(e.intent)).join("|"),
+      s.enemies.map((e) => e.id + e.type + e.x + "," + e.y + (e.face || "-") + intentStr(e.intent) + (e.cd ? "c" + e.cd : "") + (e.fresh ? "F" : "") + (e.stun ? "Z" : "")).join("|"),
       s.shards.map((c) => c.x + "," + c.y).join("|"),
       s.nextId,
       s.status,
       s.death ? s.death.turn + ":" + s.death.floor + ":" + s.death.by : "-",
       s.log.map((l) => l.turn + ":" + l.floor + l.action + l.legal + JSON.stringify(l.events) + (l.seg ? "~" + l.seg : "")).join("|")
-    ].join("/") + v03(s) + v04(s);
+    ].join("/") + v03(s) + v04(s) + v05(s);
   }
   function v03(s) {
     if (!s.chain && !s.tideFull && !s.extra && !s.chaining && !s.chainSeg) return "";
@@ -547,6 +1371,23 @@
   function v04(s) {
     if (!s.tideStop && !s.prismMax) return "";
     return "/v04:" + [s.tideStop ? 1 : 0, s.prismMax, s.prismMode, s.prisms.map((p) => p.x + "," + p.y + p.d).join(";")].join(",");
+  }
+  function v05(s) {
+    if (!s.content) return "";
+    return "/v05:" + [
+      s.floors,
+      s.endless ? 1 : 0,
+      s.zone,
+      s.maxHp,
+      s.maxEnergy,
+      s.obj.join(""),
+      s.boons.join("."),
+      s.offer ? s.offer.join(".") : "-",
+      s.score,
+      s.kills,
+      s.filmUsed ? 1 : 0,
+      s.trail.map((c) => c[0] + "," + c[1]).join(";")
+    ].join(",");
   }
   function hash(s) {
     const str = serialize(s);
@@ -576,7 +1417,8 @@
     if (dx !== 0 && dy !== 0) return null;
     const dir = dx > 0 ? "R" : dx < 0 ? "L" : dy > 0 ? "D" : "U";
     const far = Math.abs(dx) + Math.abs(dy) > 1;
-    return far || enemyAt(state2, cx, cy) ? "S" + dir : dir;
+    const o = state2.obj ? objAt(state2, cx, cy) : 0;
+    return far || enemyAt(state2, cx, cy) || o && o !== "G" ? "S" + dir : dir;
   }
   var DRAG_MIN_CELLS = 0.45;
   var DRAG_MIN_PX = 18;
@@ -595,10 +1437,21 @@
         handlers.help();
       } else if (handlers.helpOpen()) {
         ev.preventDefault();
+        if ((key === "ArrowRight" || key === "ArrowLeft") && handlers.helpNav && handlers.helpNav(key === "ArrowRight" ? 1 : -1)) return;
         handlers.help(false);
       } else if (key === "KeyR") {
         ev.preventDefault();
         handlers.restart();
+      } else if (handlers.menuKey && handlers.menuKey(key)) {
+        ev.preventDefault();
+      } else if (key === "KeyQ" && handlers.peek) {
+        ev.preventDefault();
+        handlers.peek();
+      } else if ((key === "Enter" || key === "NumpadEnter") && handlers.aim() && handlers.aim().mode === "armed") {
+        ev.preventDefault();
+        const dir = handlers.aim().dir;
+        handlers.setAim(null);
+        handlers.act("S" + dir);
       } else if (key === "Space") {
         ev.preventDefault();
         handlers.act("W");
@@ -674,10 +1527,13 @@
       if (cancelled) return;
       if (gg.fromPlayer && gg.moved > TAP_SLOP_PX) return;
       if (handlers.helpOpen()) {
+        const c0 = cellOf(ev);
+        if (c0 && c0[1] === H - 1 && handlers.helpNav && handlers.helpNav(0)) return;
         handlers.help(false);
         return;
       }
       const s = getState();
+      if (s.status === "choosing") return;
       if (s.status !== "playing") {
         handlers.tapRestart(gg.touch);
         return;
@@ -716,6 +1572,7 @@
     }, true);
     document.addEventListener("click", () => {
       if (handlers.helpOpen()) handlers.help(false);
+      else if (getState().status === "choosing") return;
       else if (getState().status !== "playing") handlers.tapRestart(lastTouch);
       else handlers.setAim(null);
     });
@@ -1264,6 +2121,8 @@
       l.ctl = { x: l.cx, y: l.BY - 34, px: TYPE.small };
       l.msg = { x: l.cx, y: l.BY + BOARD + 54 };
       l.seed = { x: l.cx, y: l.BY + BOARD + 80 };
+      l.score = { xr: rx, y: l.BY + 104, h: 30, best: true };
+      l.boon = { x: lx, y: l.BY + 168, w: 236, step: 36, rows: 2, k: 0.95, label: true };
       if (touch) {
         l.btn.wait = { x: lx, y: l.BY + 396, w: 236, h: 96 };
         l.btn.restart = { x: rx - 236, y: l.BY + 396, w: 236, h: 96 };
@@ -1273,18 +2132,20 @@
       for (let i = 0; i < 4; i++) {
         T = tsOf(fit);
         btnH = Math.max(96, 48 / fit);
-        const need2 = 864 + 112 * T + btnH;
+        const need2 = 900 + 112 * T + btnH;
         if (need2 * fit > sh) fit = sh / need2;
       }
       done(fit);
       l.ts = T;
-      const topH = 185 + 46 * T, need = 864 + 112 * T + btnH;
+      const topH = 221 + 46 * T, need = 900 + 112 * T + btnH;
       const y0 = l.oy + Math.max(0, (l.SH - need) * 0.4);
       const A = y0 + 24 * T, lx = l.BX, rx = l.BX + BOARD;
       l.BY = Math.round(y0 + topH);
       l.floor = { x: lx, label: A, y: A + 16, h: 72 };
       l.turn = { xr: rx, label: A, y: A + 16, h: 48 };
-      l.tide = { x: lx + 236, y: A };
+      l.tide = { x: lx + 216, y: A };
+      l.score = { x: lx + 366, y: A, h: 28 };
+      l.boon = { x: lx, y: l.BY - 19, w: BOARD, step: 31, rows: 1, k: 0.78 };
       l.hp = { x: lx, y: A + 102 + 22 * T };
       l.en = { xr: rx, y: A + 102 + 22 * T };
       l.msg = { x: l.cx, y: l.BY + BOARD + 21 + 17 * T, lh: 23 * T, maxW: BOARD, lines: 2 };
@@ -1302,10 +2163,12 @@
       const T = l.ts = tsOf(fit);
       l.BY = Math.round(l.oy + (l.SH - BOARD - BOARD_FACE) / 2);
       const top = l.BY, L0 = l.ox + 24, L1 = l.BX - PAD - 4, R0 = l.BX + BOARD + PAD + 4, R1 = l.ox + l.SW - 24;
-      l.floor = { x: L0, label: top + 20 * T, y: top + 20 * T + 12, h: 64 };
+      l.floor = { x: L0, label: top + 20 * T, y: top + 20 * T + 12, h: 52 };
+      l.score = { x: L0 + 138, y: top + 40 * T + 92, h: 26 };
+      l.boon = { x: L0, y: top + 40 * T + 174, w: L1 - L0, step: 29, rows: 1, k: 0.74 };
       l.turn = { xr: L1, label: top + 20 * T, y: top + 20 * T + 12, h: 44 };
       l.tide = { x: L0, y: top + 40 * T + 92 };
-      l.msg = { x: L0, y: top + 57 * T + 170, lh: 22 * T, maxW: L1 - L0, lines: 5, align: "left" };
+      l.msg = { x: L0, y: top + 57 * T + 202, lh: 22 * T, maxW: L1 - L0, lines: 4, align: "left" };
       l.ctl = { x: L0, y: top + BOARD - 4 - 40 * T, lh: 20 * T, maxW: L1 - L0, lines: 3, align: "left", px: TYPE.label * T };
       l.hp = { x: R0, y: top + 20 * T };
       l.en = { x: R0, y: top + 40 * T + 73 };
@@ -1316,6 +2179,7 @@
       l.seed = { x: R0, y: top + BOARD + 2, align: "left" };
       const sz = Math.max(64, 46 / fit), scy = l.hp.y + 30;
       l.snd = { cx: R1 - sz / 2, cy: scy, x: R1 - sz, y: scy - sz / 2, w: sz, h: sz };
+      l.hp.maxW = R1 - sz - R0 - 4;
     }
     return l;
   }
@@ -1441,7 +2305,138 @@
       P.ink(shardFacet(k), "rc");
     }
   };
-  var DEF = { C: CHASER, S: SHIELD, T: GUNNER };
+  var ramBody = (k) => poly(sc([[0.42, 0], [-0.3, -0.3], [-0.16, 0], [-0.3, 0.3]], k));
+  var ramHorn = (k) => poly(sc([[0.42, 0], [0.1, -0.133], [0.1, 0.133]], k));
+  var CHARGER = {
+    sil: (k) => ramBody(k),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(ramBody(k), o.marked || o.solid ? "rc" : "r", t);
+      if (k > 0.8 && !o.solid) P.knock(rect(-0.2 * u * k, -1.25, 0.26 * u * k, 2.5));
+      if (o.marked) {
+        P.knock(ramHorn(k));
+        P.ink(ramHorn(k), "y");
+      } else P.ink(ramHorn(k), "rc", t);
+    }
+  };
+  var lobe = (k, side) => circ(-0.02 * u * k, side * 0.15 * u * k, 0.2 * u * k);
+  var splitBody = (k) => both(lobe(k, -1), lobe(k, 1));
+  var SPLITTER = {
+    sil: (k) => splitBody(k),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(splitBody(k), o.marked || o.solid ? "rc" : "r", t);
+      if (!o.solid) P.knock(rect(-0.26 * u * k, -1.5, 0.5 * u * k, 3));
+      if (o.marked) {
+        P.knock(eyes(k, 0.08, 0.15, 0.055));
+        P.ink(eyes(k, 0.08, 0.15, 0.055), "y");
+      } else P.ink(eyes(k, 0.08, 0.15, 0.055), "rc", t);
+    }
+  };
+  var fragBody = (k) => (c) => {
+    c.moveTo(-0.08 * u * k, -0.21 * u * k);
+    c.arc(-0.08 * u * k, 0, 0.21 * u * k, -Math.PI / 2, Math.PI / 2);
+    c.closePath();
+  };
+  var fragEye = (k) => circ(0.03 * u * k, 0, 0.055 * u * k);
+  var FRAGMENT = {
+    sil: (k) => fragBody(k),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(fragBody(k), o.marked || o.solid ? "rc" : "r", t);
+      if (o.marked) {
+        P.knock(fragEye(k));
+        P.ink(fragEye(k), "y");
+      } else P.ink(fragEye(k), "rc", t);
+    }
+  };
+  var hex = (k, r) => poly(sc([0, 1, 2, 3, 4, 5].map((i) => [r * Math.cos(i * Math.PI / 3), r * Math.sin(i * Math.PI / 3)]), k));
+  var NEST = {
+    sil: (k) => hex(k, 0.38),
+    paint(P, k, o) {
+      const t = o.tone === void 0 ? 1 : o.tone;
+      P.ink(hex(k, 0.38), o.marked || o.solid ? "rc" : "r", t);
+      P.ink(both(hex(k, 0.31), hex(k, 0.25)), "rc", t, "evenodd");
+      P.knock(circ(0, 0, 0.19 * u * k));
+      if (o.marked) P.ink(circ(0, 0, 0.19 * u * k), "y");
+    }
+  };
+  var DEF = { C: CHASER, S: SHIELD, T: GUNNER, G: CHARGER, D: SPLITTER, d: FRAGMENT, N: NEST };
+  var crackZig = (x, y, s) => poly([
+    [x + 0.56 * s, y - 1],
+    [x + 0.36 * s, y + 0.3 * s],
+    [x + 0.6 * s, y + 0.52 * s],
+    [x + 0.42 * s, y + s + 1],
+    [x + 0.42 * s + 7, y + s + 1],
+    [x + 0.6 * s + 8, y + 0.5 * s],
+    [x + 0.36 * s + 8, y + 0.28 * s],
+    [x + 0.56 * s + 7, y - 1]
+  ]);
+  function crackAt(P, i, j, pass, hot) {
+    const x = L2.BX + i * CELL + WALL.inset, y = L2.BY + j * CELL + WALL.inset, s = CELL - WALL.inset * 2, f = WALL.face;
+    if (pass === "shadow") {
+      P.ink(rrect(x + SHADOW[0], y + SHADOW[1], s, s, RAD), "c", SHADOW_TONE);
+      return;
+    }
+    P.knock(rrect(x, y, s, s, RAD), P.halo);
+    P.ink(rrect(x, y, s, s - f, RAD), "c", 0.3);
+    P.ink(rrect(x, y + s - f, s, f, RAD), "c");
+    P.knock(poly([[x + s - 20, y - 1], [x + s + 1, y - 1], [x + s + 1, y + 20]]));
+    P.knock(crackZig(x, y, s));
+    if (hot) P.ink(crackZig(x, y, s), "y");
+  }
+  var ell = (x, y, rx, ry) => (c) => {
+    c.moveTo(x + rx, y);
+    c.ellipse(x, y, rx, ry, 0, 0, TAU);
+  };
+  var lampSil = (k) => both(ell(0, 0, 0.22 * u * k, 0.27 * u * k), rect(-0.11 * u * k, -0.35 * u * k, 0.22 * u * k, 0.7 * u * k));
+  function lampPaint(P, k, o) {
+    P.ink(rect(-0.11 * u * k, -0.35 * u * k, 0.22 * u * k, 0.7 * u * k), "c");
+    P.knock(ell(0, 0, 0.22 * u * k, 0.27 * u * k));
+    P.ink(ell(0, 0, 0.22 * u * k, 0.27 * u * k), o.hot ? "rc" : "r");
+    P.knock(both(rect(-0.24 * u * k, -0.1 * u * k - 1.25, 0.48 * u * k, 2.5), rect(-0.24 * u * k, 0.1 * u * k - 1.25, 0.48 * u * k, 2.5)));
+    if (o.hot) {
+      P.knock(ell(0, 0, 0.1 * u * k, 0.075 * u * k));
+      P.ink(ell(0, 0, 0.1 * u * k, 0.075 * u * k), "y");
+    }
+  }
+  var LAMP = { sil: (k) => lampSil(k), paint: lampPaint };
+  function mirrorShape(m, k, a0, a1, half) {
+    const sgn = m === "/" ? -1 : 1, q = Math.SQRT1_2;
+    const pt = (t, n) => [(t * q - n * q * sgn) * u * k, (t * q * sgn + n * q) * u * k];
+    return poly([pt(a0, -half), pt(a1, -half), pt(a1, half), pt(a0, half)]);
+  }
+  var MIRROR = {
+    sil: (k, o) => mirrorShape(o.m, k, -0.5, 0.5, 0.075),
+    paint(P, k, o) {
+      P.ink(mirrorShape(o.m, k, -0.5, 0.5, 0.075), "c");
+      P.ink(both(mirrorShape(o.m, k, -0.5, -0.38, 0.075), mirrorShape(o.m, k, 0.38, 0.5, 0.075)), "rc");
+      P.knock(mirrorShape(o.m, k, -0.34, 0.34, 0.018));
+      if (o.hot) P.ink(mirrorShape(o.m, k, -0.34, 0.34, 0.03), "y");
+    }
+  };
+  function gateAt(P, x, y, o) {
+    const r0 = 0.41 * u, r1 = 0.31 * u;
+    P.knock(circ(x, y, r0 + 2));
+    P.ink(both(circ(x, y, r0), circ(x, y, r1)), o.hot ? "rc" : "c", 1, "evenodd");
+    P.push(x, y, Math.PI / 4);
+    P.knock(both(rect(-r0 - 3, -5, 2 * r0 + 6, 10), rect(-5, -r0 - 3, 10, 2 * r0 + 6)));
+    P.pop();
+    if (!o.covered) {
+      const d = poly([[x, y - 9], [x + 7, y], [x, y + 9], [x - 7, y]]);
+      P.ink(d, o.hot ? "y" : "c");
+    }
+  }
+  function objShadow(P, i, j, o) {
+    if (o === "K") crackAt(P, i, j, "shadow");
+    else if (o === "L") shadow(P, LAMP, X(i), Y(j), 0, 1, {});
+    else if (isMirror(o)) shadow(P, MIRROR, X(i), Y(j), 0, 1, { m: o });
+  }
+  function objBody(P, i, j, o, hot) {
+    if (o === "K") crackAt(P, i, j, "body", hot);
+    else if (o === "L") body(P, LAMP, X(i), Y(j), 0, 1, { hot });
+    else if (isMirror(o)) body(P, MIRROR, X(i), Y(j), 0, 1, { m: o, hot });
+  }
   function body(P, def, x, y, rot, k, o) {
     const l = o.lift || 0;
     P.push(x - 2.5 * l, y - 3.5 * l, rot, o.sx, o.sy);
@@ -1589,7 +2584,7 @@
     beginStatic();
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
-        const tone = isDark(st, i, j) ? TONE.sunk : (i + j) % 2 ? TONE.floorA : TONE.floorB;
+        const tone = isDark(st, i, j) ? TONE.sunk : floorTone(st, i, j);
         P.ink(rect(L2.BX + i * CELL, L2.BY + j * CELL, CELL, CELL), "c", tone);
       }
     }
@@ -1603,6 +2598,12 @@
     endStatic();
   }
   var SUNK_ROWS = [30, 62];
+  function floorTone(st, i, j) {
+    const z = st.content ? st.zone : 1;
+    if (z === 2) return i % 2 ? 0.08 : 0.2;
+    if (z === 3) return ring(i, j) === 3 ? 0 : ring(i, j) % 2 ? 0.12 : 0.25;
+    return (i + j) % 2 ? TONE.floorA : TONE.floorB;
+  }
   var cellsAny = (test) => {
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (test(i, j)) return true;
     return false;
@@ -1611,7 +2612,7 @@
   var wallSeq = 0;
   function ensureStatic(st) {
     if (!wallIds.has(st.walls)) wallIds.set(st.walls, ++wallSeq);
-    const key = `${layoutVersion}|${wallIds.get(st.walls)}|${st.dark}`;
+    const key = `${layoutVersion}|${wallIds.get(st.walls)}|${st.dark}|${st.content ? st.zone : 0}`;
     if (key === staticKey) return false;
     staticKey = key;
     bakeStatic(st);
@@ -1628,47 +2629,101 @@
       P.ink(poly([[px, py], [px + sx * k, py], [px, py + sy * k]]), "r");
     }
   }
+  function bandRects(r, w) {
+    const runs = [];
+    let cur2 = null;
+    r.cells.forEach((c, i) => {
+      const d = r.dirs && r.dirs.length ? r.dirs[i] : r.dir;
+      if (!cur2 || d !== cur2.dir) {
+        cur2 = { cells: [], dir: d };
+        runs.push(cur2);
+      }
+      cur2.cells.push(c);
+    });
+    return runs.map((run, ri) => {
+      const [dx, dy] = DIRS[run.dir], a = run.cells[0], b = run.cells[run.cells.length - 1];
+      const joint = ri > 0 ? runs[ri - 1].cells[runs[ri - 1].cells.length - 1] : null;
+      const sx = joint ? X(joint[0]) - dx * w / 2 : X(a[0]) - dx * CELL / 2, sy = joint ? Y(joint[1]) - dy * w / 2 : Y(a[1]) - dy * CELL / 2;
+      const last2 = ri === runs.length - 1;
+      const ex = X(b[0]) + dx * (last2 ? CELL / 2 : w / 2), ey = Y(b[1]) + dy * (last2 ? CELL / 2 : w / 2);
+      const x0 = Math.min(sx, ex) - (dx ? 0 : w / 2), y0 = Math.min(sy, ey) - (dy ? 0 : w / 2);
+      return { x: x0, y: y0, w: dx ? Math.abs(ex - sx) : w, h: dy ? Math.abs(ey - sy) : w, dir: run.dir, last: last2, ex, ey };
+    });
+  }
   function rayBand(P, ray, clock) {
-    const first = ray.cells[0], last2 = ray.cells[ray.cells.length - 1];
-    if (!first) return;
-    const horiz = ray.dir === "L" || ray.dir === "R";
-    const x0 = Math.min(first[0], last2[0]) * CELL + L2.BX, x1 = (Math.max(first[0], last2[0]) + 1) * CELL + L2.BX;
-    const y0 = Math.min(first[1], last2[1]) * CELL + L2.BY, y1 = (Math.max(first[1], last2[1]) + 1) * CELL + L2.BY;
-    const bx = horiz ? x0 : (x0 + x1) / 2 - RAY.w / 2, by = horiz ? (y0 + y1) / 2 - RAY.w / 2 : y0;
-    const bw = horiz ? x1 - x0 : RAY.w, bh = horiz ? RAY.w : y1 - y0;
-    P.knock(rect(bx, by, bw, bh), 0, "rc");
-    if (ray.fire !== void 0) {
-      P.ink(rect(bx, by, bw, bh), "r", ray.fire);
-      return;
+    if (!ray.cells.length) return;
+    for (const b of bandRects(ray, RAY.w)) {
+      const horiz = b.dir === "L" || b.dir === "R";
+      const bx = b.x, by = b.y, bw = b.w, bh = b.h;
+      P.knock(rect(bx, by, bw, bh), 0, "rc");
+      if (ray.fire !== void 0) {
+        P.ink(rect(bx, by, bw, bh), "r", ray.fire);
+        continue;
+      }
+      const sign = b.dir === "R" || b.dir === "D" ? 1 : -1;
+      const off = sign * clock.ray;
+      P.each("r", (c) => {
+        c.save();
+        c.beginPath();
+        c.rect(bx, by, bw, bh);
+        c.clip();
+        c.strokeStyle = INK.r;
+        c.lineWidth = RAY.line;
+        c.beginPath();
+        const span = bw + bh + RAY.w * 2;
+        for (let d = -span; d < span; d += RAY.period) {
+          if (horiz) {
+            c.moveTo(bx + d + off, by - 2);
+            c.lineTo(bx + d + off + bh + 4, by + bh + 2);
+          } else {
+            c.moveTo(bx - 2, by + d + off);
+            c.lineTo(bx + bw + 2, by + d + off + bw + 4);
+          }
+        }
+        c.stroke();
+        c.restore();
+      });
+      if (!b.last) continue;
+      const cap = 7;
+      if (b.dir === "D") P.ink(rect(bx, by + bh - cap, bw, cap), "r");
+      if (b.dir === "U") P.ink(rect(bx, by, bw, cap), "r");
+      if (b.dir === "R") P.ink(rect(bx + bw - cap, by, cap, bh), "r");
+      if (b.dir === "L") P.ink(rect(bx, by, cap, bh), "r");
     }
-    const sign = ray.dir === "R" || ray.dir === "D" ? 1 : -1;
-    const off = sign * clock.ray;
-    P.each("r", (c) => {
-      c.save();
-      c.beginPath();
-      c.rect(bx, by, bw, bh);
-      c.clip();
-      c.strokeStyle = INK.r;
-      c.lineWidth = RAY.line;
-      c.beginPath();
-      const span = bw + bh + RAY.w * 2;
-      for (let d = -span; d < span; d += RAY.period) {
-        if (horiz) {
-          c.moveTo(bx + d + off, by - 2);
-          c.lineTo(bx + d + off + bh + 4, by + bh + 2);
+  }
+  var CHARGE_W = 16;
+  function chargeBand(P, ch, clock) {
+    if (!ch.cells.length) return;
+    const rects = bandRects(ch, CHARGE_W);
+    const lastCell = ch.cells[ch.cells.length - 1], dl = DIRS[rects[rects.length - 1].dir];
+    const tone = ch.fire === void 0 ? 1 : ch.fire;
+    for (const b of rects) {
+      let { x, y, w, h } = b;
+      if (b.last) {
+        if (dl[0]) {
+          w -= CELL * 0.5;
+          if (dl[0] < 0) x += CELL * 0.5;
         } else {
-          c.moveTo(bx - 2, by + d + off);
-          c.lineTo(bx + bw + 2, by + d + off + bw + 4);
+          h -= CELL * 0.5;
+          if (dl[1] < 0) y += CELL * 0.5;
         }
       }
-      c.stroke();
-      c.restore();
+      if (w <= 0 || h <= 0) continue;
+      P.knock(rect(x - 3, y - 3, w + 6, h + 6), 0, "rc");
+      P.ink(rect(x, y, w, h), "r", tone);
+    }
+    ch.cells.forEach((c, i) => {
+      if (i === ch.cells.length - 1) return;
+      const d = DIRS[ch.dirs && ch.dirs.length ? ch.dirs[i] : ch.dir];
+      P.push(X(c[0]), Y(c[1]), Math.atan2(d[1], d[0]));
+      P.knock(poly([[-5 - clock.corner, -9], [4, 0], [-5 - clock.corner, 9], [-9 - clock.corner, 9], [0, 0], [-9 - clock.corner, -9]]));
+      P.pop();
     });
-    const cap = 7;
-    if (ray.dir === "D") P.ink(rect(bx, y1 - cap, bw, cap), "r");
-    if (ray.dir === "U") P.ink(rect(bx, y0, bw, cap), "r");
-    if (ray.dir === "R") P.ink(rect(x1 - cap, by, cap, bh), "r");
-    if (ray.dir === "L") P.ink(rect(x0, by, cap, bh), "r");
+    P.push(X(lastCell[0]), Y(lastCell[1]), Math.atan2(dl[1], dl[0]));
+    const head = poly([[-8, -24], [30 + clock.corner, 0], [-8, 24]]);
+    P.knock(head, 3, "rc");
+    P.ink(head, "r", tone);
+    P.pop();
   }
   var prismTri = (k) => poly(sc([[-0.14, -0.25], [0.3, 0], [-0.14, 0.25]], k));
   function prismMark(P, p) {
@@ -1685,12 +2740,27 @@
   }
   function dashPreview(P, pv, player, clock) {
     const n = pv.cells.length;
-    if (!n) return;
+    for (const c of pv.blast || []) {
+      const x = L2.BX + c[0] * CELL, y = L2.BY + c[1] * CELL, k = 15;
+      P.knock(rect(x + 5, y + 5, CELL - 10, CELL - 10), 0, "rc");
+      P.ink(rect(x + 5, y + 5, CELL - 10, CELL - 10), "y", 0.5);
+      for (const [px, py, sx, sy] of [[x + 5, y + 5, 1, 1], [x + CELL - 5, y + 5, -1, 1], [x + 5, y + CELL - 5, 1, -1], [x + CELL - 5, y + CELL - 5, -1, -1]]) P.ink(poly([[px, py], [px + sx * k, py], [px, py + sy * k]]), "rc");
+    }
+    if (!n) {
+      if (pv.bump) {
+        const [dx, dy] = DIRS[pv.dir];
+        P.push(X(player.x), Y(player.y), Math.atan2(dy, dx));
+        P.knock(rect(0.27 * u, -6.5, 0.27 * u, 13), 0, "rc");
+        P.ink(rect(0.27 * u, -4, 0.27 * u, 8), "y");
+        P.pop();
+      }
+      return;
+    }
     pv.segs.forEach((sg, si) => {
       if (sg.len <= 0) return;
       const [dx, dy] = DIRS[sg.dir];
       const lastSeg = si === pv.segs.length - 1;
-      const a0 = si === 0 ? 0.27 * u : -4, a1 = sg.len * u - (lastSeg ? 0.24 * u : -4);
+      const a0 = si === 0 ? 0.27 * u : sg.warp ? 0.2 * u : -4, a1 = sg.len * u - (lastSeg ? 0.24 * u : sg.toWarp ? 0.2 * u : -4);
       P.push(X(sg.from[0]), Y(sg.from[1]), Math.atan2(dy, dx));
       if (a1 > a0) {
         P.knock(rect(a0, -6.5, a1 - a0, 13), 0, "rc");
@@ -1739,6 +2809,13 @@
     const pl = v.player;
     for (const t of v.threats) if (at(t.x, t.y)) threatCell(P, t, clock);
     for (const r of v.rays) if (anyAt(r.cells)) rayBand(P, r, clock);
+    for (const ch of v.charges || []) if (anyAt(ch.cells)) chargeBand(P, ch, clock);
+    const objs = v.objs || [];
+    for (const o of objs) if (o.o === "G" && at(o.x, o.y)) gateAt(P, X(o.x), Y(o.y), o);
+    for (const b of v.blasts || []) for (const c of b.cells) if (at(c[0], c[1])) {
+      P.knock(rect(L2.BX + c[0] * CELL + 3, L2.BY + c[1] * CELL + 3, CELL - 6, CELL - 6), 0, "c");
+      P.ink(rect(L2.BX + c[0] * CELL + 3, L2.BY + c[1] * CELL + 3, CELL - 6, CELL - 6), "r", b.tone);
+    }
     const plOn = pl && at(pl.x, pl.y);
     if (plOn && !pl.fast && !pl.dead) {
       const r = (pl.pool === void 0 ? 0.44 : pl.pool) * u;
@@ -1750,6 +2827,13 @@
     for (const g of v.ghosts) {
       P.push(X(g.x), Y(g.y), g.ang, 1.3, 0.78);
       P.ink(rhombus(1), "y", g.tone);
+      P.pop();
+    }
+    for (const c of v.trail || []) if (at(c[0], c[1])) {
+      P.push(X(c[0]), Y(c[1]));
+      P.knock(rhombus(0.8), 0, "rc");
+      P.ink(rhombus(0.8), "y", 0.6);
+      P.ink(rhombus(0.22), "rc");
       P.pop();
     }
     if (v.cut) {
@@ -1766,14 +2850,20 @@
       P.ink(shardQuad(1.35), "c", SHADOW_TONE);
       P.pop();
     }
+    for (const o of objs) if (at(o.x, o.y)) objShadow(P, o.x, o.y, o.o);
     for (const e of v.enemies) if (at(e.x, e.y)) shadow(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
     if (plOn && !pl.dead) shadow(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
+    for (const o of objs) if (at(o.x, o.y)) objBody(P, o.x, o.y, o.o, o.hot);
     for (const s of v.shards) {
       if (!at(s.x, s.y)) continue;
       if (s.impact !== void 0) stampMark(P, s);
       body(P, SHARD, X(s.x), Y(s.y), s.rot, 1.35 * (s.k || 1), {});
     }
-    for (const e of v.enemies) if (at(e.x, e.y)) body(P, DEF[e.type], X(e.x), Y(e.y), e.ang, 1, e);
+    for (const e of v.enemies) {
+      if (!at(e.x, e.y)) continue;
+      body(P, DEF[e.type], X(e.x), Y(e.y), e.ang, e.k || 1, e);
+      if (e.type === "N" && e.cd !== void 0 && !e.marked) num(P, String(e.cd), X(e.x) - 8.5, Y(e.y) - 14, 28, e.cd <= 1 ? "r" : "rc");
+    }
     for (const d of v.dying) dying(P, d);
     for (const sc0 of v.scraps || []) {
       P.push(X(sc0.x), Y(sc0.y), sc0.rot);
@@ -1784,7 +2874,8 @@
     if (plOn) body(P, LANTERN, X(pl.x), Y(pl.y), pl.ang || 0, 1, pl);
     for (const p of v.prisms || []) if (p.corner && at(p.x, p.y)) prismMark(P, p);
     if (v.banner) banner(P, v, ui);
-    if (v.help) helpPage(P, ui);
+    if (v.choose) choosePage(P, v.choose, ui);
+    if (v.help) helpPage(P, ui, v.help === 2 ? 2 : 1);
   }
   function stampMark(P, s) {
     const x = X(s.x), y = Y(s.y);
@@ -1826,12 +2917,15 @@
   }
   var texts = [];
   var say = (txt, x, y, px, align) => texts.push([txt, x, y, px, align || "left"]);
+  var bannerRows = (v) => v.banner && v.banner.score !== void 0 ? 3 : 2;
   function bannerTop(v) {
-    return v.player && v.player.y >= 3.5 ? L2.BY : L2.BY + 5 * CELL;
+    return v.player && v.player.y >= 3.5 ? L2.BY : L2.BY + (7 - bannerRows(v)) * CELL;
   }
+  var bannerBtn = null;
   function banner(P, v, ui) {
-    const top = bannerTop(v), h = 2 * CELL, won = v.banner.kind === "won", T = L2.ts;
+    const top = bannerTop(v), h = bannerRows(v) * CELL, won = v.banner.kind === "won", T = L2.ts;
     const w = v.banner.w === void 0 ? 1 : v.banner.w, full = BOARD + PAD * 2;
+    bannerBtn = null;
     if (w <= 0) return;
     P.knock(rect(L2.BX - PAD, top, full * w, h));
     const bw = Math.max(0, Math.min(BOARD, full * w - PAD));
@@ -1844,9 +2938,118 @@
     P.text(won ? "\u901A\u95DC" : "\u5931\u6557", 0, 0, font(tpx), "rc", "center");
     P.pop();
     if (v.banner.p < 1) return;
+    const cx = L2.BX + BOARD / 2;
     const y1 = T > 1 ? top + 82 + ty("msg") : top + 114;
-    say(v.banner.line, L2.BX + BOARD / 2, y1, ty("msg"), "center");
-    say(ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86" : "R \u6216\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86", L2.BX + BOARD / 2, T > 1 ? y1 + 10 + ty("label") : top + 144, ty("label"), "center");
+    if (v.banner.score === void 0) {
+      say(v.banner.line, cx, y1, ty("msg"), "center");
+      say(ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86" : "R \u6216\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86", cx, T > 1 ? y1 + 10 + ty("label") : top + 144, ty("label"), "center");
+      return;
+    }
+    const best2 = ui.best || { score: 0, floor: 0 };
+    const y2 = y1 + 8 + ty("msg");
+    wrap(v.banner.line, ty("msg"), BOARD - 16, 1).forEach((ln) => say(ln, cx, y1, ty("msg"), "center"));
+    say(`\u5206\u6578 ${v.banner.score}\u3000${best2.fresh ? "\u65B0\u7D00\u9304" : "\u6700\u9AD8 " + Math.max(best2.score, v.banner.score)}\u3000\u6700\u6DF1\u7B2C ${Math.max(best2.floor, v.banner.floor)} \u5C64`, cx, y2, ty("msg"), "center");
+    const bh = Math.max(56, 46 / L2.fit), by = top + h - 18 - bh, gap = 24;
+    const items = won && v.banner.canEndless ? [["endless", ui.touch ? "\u7E7C\u7E8C\u7121\u76E1" : "E\u3000\u7E7C\u7E8C\u7121\u76E1"], ["again", ui.touch ? "\u91CD\u4F86" : "R\u3000\u91CD\u4F86"]] : [["again", ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86" : "R \u6216\u9EDE\u4E00\u4E0B\u3000\u91CD\u4F86"]];
+    const bwid = items.length === 2 ? (BOARD - 32 - gap) / 2 : BOARD - 32;
+    bannerBtn = {};
+    items.forEach(([id, txt], i) => {
+      const bx = L2.BX + 16 + i * (bwid + gap);
+      if (items.length === 2) {
+        P.ink(rect(bx, by + bh - 7, bwid, 7), ui.pressed === id ? "rc" : "c");
+        bannerBtn[id] = { x: bx, y: by, w: bwid, h: bh };
+      }
+      say(txt, bx + bwid / 2, by + (bh - 7) / 2 + ty("msg") * 0.36, ty("msg"), "center");
+    });
+  }
+  var plus = (x, y, a, t) => both(rect(x - a, y - t, 2 * a, 2 * t), rect(x - t, y - a, 2 * t, 2 * a));
+  function boonIcon(P, id, x, y, k) {
+    P.push(x, y, 0, k, k);
+    const lamp = (a, fill) => {
+      P.ink(both(rhombus(a), rhombus(a * 0.48)), "rc", 1, "evenodd");
+      if (fill) P.ink(rhombus(a * 0.48), "y");
+    };
+    if (id === "paper") {
+      P.push(-5, 0);
+      lamp(0.42, true);
+      P.pop();
+      P.ink(plus(12, -7, 6, 2), "c");
+    } else if (id === "ink") {
+      P.ink(rhombus(0.46), "rc");
+      P.ink(rhombus(0.2), "y");
+    } else if (id === "dense") {
+      P.push(-5, 1, 0.25);
+      SHARD.paint(P, 1.15);
+      P.pop();
+      P.ink(plus(12, -7, 6, 2), "c");
+    } else if (id === "store") {
+      P.ink(both(circ(0, 0, 16), circ(0, 0, 11.5)), "c", 1, "evenodd");
+      P.push(0, 0, 0.25);
+      SHARD.paint(P, 0.8);
+      P.pop();
+    } else if (id === "pierce") {
+      P.ink(both(rect(1, -16, 9, 11), rect(1, 5, 9, 11)), "rc");
+      P.ink(rect(-17, -3, 28, 6), "y");
+      P.ink(poly([[10, -9], [19, 0], [10, 9]]), "rc");
+    } else if (id === "trail") {
+      for (const i of [-1, 0]) {
+        P.push(i * 12 + 1, 0);
+        P.ink(rhombus(0.3), "y");
+        P.pop();
+      }
+      P.push(13, 0);
+      lamp(0.36, false);
+      P.pop();
+    } else if (id === "echo") {
+      P.push(-8, 0, 0.25);
+      SHARD.paint(P, 0.85);
+      P.pop();
+      for (const r of [9, 16]) P.stroke((c) => {
+        c.arc(-4, 0, r + 4, -0.32 * Math.PI, 0.32 * Math.PI);
+      }, "c", 3.2);
+    } else if (id === "film") {
+      P.ink(both(circ(0, 0, 17), circ(0, 0, 13.5)), "c", 1, "evenodd");
+      lamp(0.3, true);
+    } else if (id === "ebb") {
+      P.ink(rect(-17, -15, 6, 30), "rc");
+      for (const [yy, w] of [[-11, 26], [-2, 19], [7, 12]]) P.ink(rect(-8, yy, w, 5), "c");
+    } else if (id === "flame") {
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) P.ink(rect(a * 11 - 4.5, b * 11 - 4.5, 9, 9), a || b ? "r" : "rc");
+    } else if (id === "magnet") {
+      P.ink(poly([[-14, -14], [-5, -14], [-5, 3], [5, 3], [5, -14], [14, -14], [14, 6], [7, 14], [-7, 14], [-14, 6]]), "rc");
+      P.ink(both(rect(-14, -14, 9, 6), rect(5, -14, 9, 6)), "y");
+    } else if (id === "recoil") {
+      P.ink(rect(-17, -15, 7, 30), "c");
+      for (const xx of [-5, 6]) P.ink(poly([[xx, -11], [xx + 6, -11], [xx + 13, 0], [xx + 6, 11], [xx, 11], [xx + 7, 0]]), "r");
+    }
+    P.pop();
+  }
+  var chooseBtn = null;
+  function chooseLayout() {
+    const x0 = L2.BX, y0 = L2.BY, tpx = Math.min(ty("title"), 52), top = y0 + 24 + tpx + 16, gap = 10;
+    const h = (y0 + BOARD - 14 - top - gap * 2) / 3;
+    return { tpx, rects: [0, 1, 2].map((i) => ({ x: x0, y: top + i * (h + gap), w: BOARD, h })) };
+  }
+  function choosePage(P, ch, ui) {
+    const x0 = L2.BX, y0 = L2.BY, lay = chooseLayout();
+    P.knock(rect(x0 - PAD, y0 - PAD, BOARD + PAD * 2, BOARD + PAD * 2));
+    P.ink(rect(x0, y0, BOARD, 7), "c");
+    const yb = y0 + 24 + lay.tpx;
+    P.text("\u4E0A\u5149", x0 + 8, yb, font(lay.tpx), "rc", "left");
+    say(ch.endless ? `\u7121\u76E1\u3000\u7B2C ${ch.floor} \u5C64\u6E05\u5B8C\u3000\u9078\u4E00\u500B` : `\u7B2C ${ch.floor} \u5C64\u6E05\u5B8C\u3000\u9078\u4E00\u500B`, x0 + BOARD - 8, yb - 4, ty("label"), "right");
+    chooseBtn = lay.rects.slice(0, ch.offer.length);
+    const npx = Math.min(ty("title") * 0.8, 40), dpx = ty("help");
+    ch.offer.forEach((id, i) => {
+      const r = lay.rects[i], b = BOON[id], on = ch.cursor === i || ui.pressed === "boon" + i, cy = r.y + (r.h - 7) / 2;
+      P.ink(rect(r.x, r.y + r.h - 7, r.w, 7), on ? "rc" : "c");
+      if (on) P.ink(poly([[r.x, cy - 14], [r.x + 14, cy], [r.x, cy + 14]]), "rc");
+      if (!ui.touch) num(P, String(i + 1), r.x + 26, cy - 20, 40, "c");
+      boonIcon(P, id, r.x + (ui.touch ? 56 : 110), cy, Math.min(2.4, r.h / 52));
+      const tx = r.x + (ui.touch ? 118 : 172), lines = wrap(b.desc, dpx, r.x + r.w - 12 - tx, 2);
+      const blockH = npx + 10 + lines.length * dpx * 1.35, ty0 = cy - blockH / 2;
+      say(b.name, tx, ty0 + npx * 0.86, npx);
+      lines.forEach((ln, k) => say(ln, tx, ty0 + npx + 10 + dpx * 0.9 + k * dpx * 1.35, dpx));
+    });
   }
   var HELP_ROWS = [
     ["P", "\u4F60\u3002\u8D70\u4E00\u683C\uFF0C\u6216\u885D\u523A\uFF1A\u4E00\u8DEF\u6ED1\u5230\u5E95\uFF0C\u8CAB\u7A7F\u6574\u689D\u7DDA"],
@@ -1859,9 +3062,21 @@
   var HELP_PRISM = ["Z", "\u5149\u75D5\uFF1A\u885D\u523A\u6703\u5728\u8D77\u9EDE\u7559\u4E0B\u7BAD\u982D\uFF1B\u4E4B\u5F8C\u885D\u523A\u6A6B\u8D8A\u5B83\uFF0C\u5C31\u8F49\u5411\u7BAD\u982D\u65B9\u5411"];
   var HELP_PRISM2 = ["Z", "\u5149\u75D5\uFF1A\u885D\u523A\u5728\u8D77\u9EDE\u7559\u4E0B\u7BAD\u982D\uFF1B\u6A6B\u8D8A\u5B83\u8F49\u5411\u7BAD\u982D\u65B9\u5411\uFF0C\u9806\u8457\u6216\u9006\u8457\u885D\u9032\u53BB\u6703\u505C\u4E0B"];
   var HELP_TIDESTOP = "\u6697\u6F6E\uFF1A\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u4E0B\u4E00\u56DE\u5408\u6C89\u6C92\uFF1B\u7AD9\u4E0A\u53BB\u6BCF\u56DE\u5408 \u22121\uFF1B\u885D\u523A\u5230\u6C89\u6C92\u7684\u683C\u5B50\u524D\u6703\u505C\u4E0B";
+  var HELP_ROWS2 = [
+    ["oK", "\u88C2\u7246\uFF1A\u64CB\u8DEF\uFF1B\u885D\u523A\u649E\u4E0A\u53BB\u6703\u788E\uFF0C\u539F\u5730\u7559\u4E00\u7247\u788E\u7247"],
+    ["oL", "\u71C8\u7C60\uFF1A\u885D\u523A\u7A7F\u904E\u5C31\u5F15\u7206\uFF0C\u4E0A\u4E0B\u5DE6\u53F3\u7684\u6575\u4EBA\u90FD\u6B7B\uFF1B\u6575\u4EBA\u6253\u5230\u5B83\u4E5F\u6703\u7206\uFF0C\u5225\u7AD9\u65C1\u908A"],
+    ["oM", "\u93E1\uFF1A\u885D\u523A\u3001\u5C04\u7DDA\u3001\u885D\u92D2\u9032\u53BB\u90FD\u8F49 90 \u5EA6\uFF1B\u53EF\u4EE5\u8B93\u7832\u624B\u6253\u5230\u81EA\u5DF1\u4EBA"],
+    ["oO", "\u5149\u9580\uFF1A\u885D\u9032\u4E00\u6247\uFF0C\u5F9E\u53E6\u4E00\u6247\u540C\u65B9\u5411\u6ED1\u51FA"],
+    ["G", "\u885D\u92D2\u7378\uFF1A\u548C\u4F60\u6392\u6210\u4E00\u7DDA\u5C31\u9810\u544A\u6731\u8272\u9577\u7BAD\uFF0C\u4E0B\u4E00\u56DE\u5408\u6CBF\u7DDA\u885D\u5230\u5E95"],
+    ["eD", "\u5206\u88C2\u9AD4\uFF1A\u88AB\u6BBA\u6703\u88C2\u6210\u5169\u96BB\u5C0F\u88C2\u7247\uFF0C\u88C2\u51FA\u4F86\u7684\u90A3\u4E00\u56DE\u5408\u4E0D\u52D5"],
+    ["N", "\u5B75\u5DE2\uFF1A\u4E0D\u52D5\uFF1B\u6578\u5B57\u5012\u6578\u5230 1 \u4E4B\u5F8C\u751F\u4E00\u96BB\u8FFD\u5175"],
+    ["oB", "\u4E0A\u5149\uFF1A\u6BCF\u6E05\u4E00\u5C64\u4E09\u9078\u4E00\uFF0C\u62FF\u5230\u7684\u5217\u5728\u89D2\u843D"]
+  ];
+  var HELP_SCORE = "\u5206\u6578\uFF1A\u64CA\u6BBA 10\u3000\u6E05\u4E00\u5C64 50\u3000\u4E00\u6B21\u885D\u523A\u6BBA N \u96BB\u518D\u52A0 N\xD7N\xD710\u3000\u901A\u95DC\u6642\u6BCF\u9EDE\u751F\u547D 100";
   var HELP_KEYS = [
     ["\u65B9\u5411\u9375\uFF0FWASD", "\u8D70\u4E00\u683C"],
     ["Shift\uFF0B\u65B9\u5411", "\u885D\u523A\uFF08\u80FD\u91CF \u22121\uFF09"],
+    ["Q", "\u5148\u770B\u885D\u523A\u8DEF\u7DDA\uFF08\u518D\u6309\u63DB\u65B9\u5411\uFF09\uFF0CEnter \u885D\u51FA\u53BB"],
     ["\u7A7A\u767D\u9375", "\u7B49\u5F85\uFF1B\u80FD\u91CF 0 \u6642\u662F\u84C4\u5149 +1"],
     ["\u6ED1\u9F20", "\u9EDE\u9130\u683C\u8D70\uFF0C\u9EDE\u9060\u683C\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
     ["\u89F8\u63A7", "\u9EDE\u65C1\u908A\u8D70\uFF0C\u5F9E\u81EA\u5DF1\u5F80\u5916\u62D6\u66F3\u885D\u523A\uFF0C\u9EDE\u81EA\u5DF1\u7B49\u5F85"],
@@ -1905,7 +3120,7 @@
     }
     return lines;
   }
-  function helpPage(P, ui) {
+  function helpPage(P, ui, page) {
     const x0 = L2.BX, y0 = L2.BY, T = L2.ts;
     P.knock(rect(x0 - PAD, y0 - PAD, BOARD + PAD * 2, BOARD + PAD * 2));
     P.ink(rect(x0, y0, BOARD, 7), "c");
@@ -1914,17 +3129,24 @@
     P.text("\u8AAA\u660E", x0 + 8, yb, font(tpx), "rc", "left");
     const closeTxt = ui.touch ? "\u9EDE\u4E00\u4E0B\u3000\u95DC\u9589" : "H \u6216\u9EDE\u4E00\u4E0B\u3000\u95DC\u9589";
     say(closeTxt, x0 + BOARD - 8, yb - 4, ty("label"), "right");
-    const subTxt = "\u6E05\u5149\u6575\u4EBA\u9032\u4E0B\u4E00\u5C64\uFF0C\u5171 5 \u5C64\u3002";
+    const v5 = !!ui.content, p2 = v5 && page === 2;
+    const subTxt = p2 ? "\u7269\u4EF6\u8207\u65B0\u6575\u4EBA" : v5 ? "\u6E05\u5149\u6575\u4EBA\u9032\u4E0B\u4E00\u5C64\uFF0C\u5171 12 \u5C64\u3002" : "\u6E05\u5149\u6575\u4EBA\u9032\u4E0B\u4E00\u5C64\uFF0C\u5171 5 \u5C64\u3002";
     const subX = x0 + 8 + tpx * 2 + 32;
     const subInline = subX + measure(subTxt, font(ty("help"))) + 20 <= x0 + BOARD - 8 - measure(closeTxt, font(ty("label")));
     if (subInline) say(subTxt, subX, yb - 4, ty("help"));
-    const keys = ui.touch ? HELP_TOUCH : HELP_KEYS;
-    const top = yb + 20, avail = y0 + BOARD - 16 - top;
+    const keys = p2 ? [[" ", HELP_SCORE]] : ui.touch ? HELP_TOUCH : HELP_KEYS;
+    const navH = v5 ? ty("label") * 1.45 + 12 : 0;
+    const top = yb + 20, avail = y0 + BOARD - 16 - top - navH;
+    if (v5) {
+      const navTxt = p2 ? ui.touch ? "\u9EDE\u9019\u4E00\u5217\u3000\u56DE\u7B2C 1 \u9801" : "\u2190\u3000\u56DE\u7B2C 1 \u9801\uFF08\u57FA\u672C\u898F\u5247\u8207\u64CD\u4F5C\uFF09" : ui.touch ? "\u9EDE\u9019\u4E00\u5217\u3000\u7B2C 2 \u9801\uFF1A\u7269\u4EF6\u8207\u65B0\u6575\u4EBA" : "\u2192\u3000\u7B2C 2 \u9801\uFF1A\u7269\u4EF6\u8207\u65B0\u6575\u4EBA";
+      P.ink(rect(x0, y0 + BOARD - 16 - navH, BOARD, 3), "c");
+      say(navTxt, x0 + BOARD / 2, y0 + BOARD - 16 - navH + 8 + ty("label"), ty("label"), "center");
+    }
     let sc2 = 1, plan = null;
     for (; ; ) {
       const hp = ty("help") * sc2, lp = ty("label") * sc2, lh = hp * 1.32, llh = lp * 1.45;
-      const kx = Math.max(...keys.map((k) => measure(k[0], font(lp)))) + 12;
-      const rows = HELP_ROWS.concat(ui.prism ? [ui.prism === 2 ? HELP_PRISM2 : HELP_PRISM] : []).map(([kind, line]) => {
+      const kx = p2 ? 4 : Math.max(...keys.map((k) => measure(k[0], font(lp)))) + 12;
+      const rows = (p2 ? HELP_ROWS2 : HELP_ROWS.concat(ui.prism ? [ui.prism === 2 ? HELP_PRISM2 : HELP_PRISM] : [])).map(([kind, line]) => {
         if (kind === "D" && ui.tideStop) line = HELP_TIDESTOP;
         const ls = wrap(line, hp, BOARD - 92 - 8);
         return { kind, ls, h: Math.max(44 * Math.min(1, sc2 * T), ls.length * lh) };
@@ -1967,6 +3189,23 @@
           c.stroke();
           c.restore();
         });
+      } else if (r.kind === "oK") {
+        P.ink(rect(cx - 20, cy - 20, 40, 32), "c", 0.3);
+        P.ink(rect(cx - 20, cy + 12, 40, 8), "c");
+        P.knock(poly([[cx + 3, cy - 21], [cx - 6, cy - 6], [cx + 6, cy + 3], [cx - 3, cy + 21], [cx + 2, cy + 21], [cx + 11, cy + 2], [cx - 1, cy - 7], [cx + 8, cy - 21]]));
+      } else if (r.kind === "oL") body(P, LAMP, cx, cy, 0, k * 1.05, {});
+      else if (r.kind === "oM") body(P, MIRROR, cx, cy, 0, k * 1.1, { m: "/" });
+      else if (r.kind === "oO") {
+        P.push(cx, cy, 0, 0.58, 0.58);
+        gateAt(P, 0, 0, {});
+        P.pop();
+      } else if (r.kind === "oB") boonIcon(P, "film", cx, cy, 1.1);
+      else if (r.kind === "eD") {
+        body(P, SPLITTER, cx - 12, cy, 0, k * 0.9, {});
+        body(P, FRAGMENT, cx + 16, cy, 0, k * 0.9, { tone: 0.5 });
+      } else if (r.kind === "N") {
+        body(P, NEST, cx, cy, 0, k, {});
+        num(P, "3", cx - 5, cy - 8, 16, "rc");
       } else if (r.kind === "Z") {
         const pk = 0.62 * Math.min(1, r.h / 44);
         P.push(cx - 4, cy, 0, pk, pk);
@@ -1980,7 +3219,7 @@
     }
     y += plan.gap * 0.5;
     for (const kk of plan.ks) {
-      say(kk.key, x0 + 8 + plan.kx - 12, y + plan.lp, plan.lp, "right");
+      if (kk.key.trim()) say(kk.key, x0 + 8 + plan.kx - 12, y + plan.lp, plan.lp, "right");
       kk.ls.forEach((ln, i) => say(ln, x0 + 8 + plan.kx + 4, y + plan.lp + i * plan.llh, plan.lp));
       y += kk.h + 3;
     }
@@ -2023,24 +3262,45 @@
   }
   function drawHud(v, ui) {
     const P = hudPen, h = v.hud, lp = ty("label");
-    label("\u5C64", L2.floor.x, L2.floor.label, font(lp), "left", KEY);
+    label(h.zone ? (h.endless ? "\u5C64\u3000\u7121\u76E1\u3000" : "\u5C64\u3000") + h.zone : "\u5C64", L2.floor.x, L2.floor.label, font(lp), "left", KEY);
     num(P, String(h.floor), L2.floor.x, L2.floor.y, L2.floor.h, "rc");
-    num(P, "/" + FLOORS, L2.floor.x + numWidth(String(h.floor), L2.floor.h) + 12, L2.floor.y + L2.floor.h * 0.52, L2.floor.h * 0.48, "c");
+    if (!h.endless) num(P, "/" + h.floors, L2.floor.x + numWidth(String(h.floor), L2.floor.h) + 12, L2.floor.y + L2.floor.h * 0.52, L2.floor.h * 0.48, "c");
+    if (h.score !== void 0 && L2.score) {
+      const sc0 = String(h.score), sh = L2.score.h;
+      if (L2.score.xr !== void 0) {
+        label("\u5206\u6578", L2.score.xr, L2.score.y, font(lp), "right", KEY);
+        num(P, sc0, L2.score.xr - numWidth(sc0, sh), L2.score.y + 12, sh, "rc");
+        if (L2.score.best && ui.best && ui.best.score > 0) label(`\u6700\u9AD8 ${ui.best.score}\u3000\u6700\u6DF1 ${ui.best.floor} \u5C64`, L2.score.xr, L2.score.y + 12 + sh + 8 + ty("small"), font(ty("small")), "right", KEY);
+      } else {
+        label("\u5206\u6578", L2.score.x, L2.score.y, font(lp), "left", KEY);
+        num(P, sc0, L2.score.x, L2.score.y + 12, sh, "rc");
+      }
+    }
+    if (h.boons && L2.boon) {
+      if (L2.boon.label) label("\u4E0A\u5149", L2.boon.x, L2.boon.y - 22, font(lp), "left", KEY);
+      const step2 = L2.boon.step, per = Math.max(1, Math.floor(L2.boon.w / step2));
+      h.boons.forEach((id, i) => {
+        if (i < per * L2.boon.rows) boonIcon(P, id, L2.boon.x + step2 / 2 + i % per * step2, L2.boon.y + Math.floor(i / per) * (step2 + 2), L2.boon.k);
+      });
+    }
     const t = String(h.turn);
     label("\u56DE\u5408", L2.turn.xr, L2.turn.label, font(lp), "right", KEY);
     num(P, t, L2.turn.xr - numWidth(t, L2.turn.h), L2.turn.y, L2.turn.h, "rc");
     label("\u751F\u547D", L2.hp.x, L2.hp.y, font(lp), "left", KEY);
-    for (let i = 0; i < MAX_HP; i++) {
-      const x = L2.hp.x + 15 + i * 44, y = L2.hp.y + 40;
+    for (let i = 0; i < h.maxHp; i++) {
+      const hpStep = L2.hp.maxW && h.maxHp > 1 ? Math.min(44, (L2.hp.maxW - 30) / (h.maxHp - 1)) : 44;
+      const x = L2.hp.x + 15 + i * hpStep, y = L2.hp.y + 40;
+      hpEnd = { right: x + 15, y };
       P.push(x, y);
       if (i < h.hp) LANTERN.paint(P, 0.62, { core: 0.48 });
       else P.ink(rhombus(0.62), "c", TONE.spent);
       P.pop();
     }
-    const enLeft = L2.en.x !== void 0, enX = enLeft ? L2.en.x + 36 + (MAX_ENERGY - 1) * 44 : L2.en.xr;
+    const MAX_ENERGY2 = h.maxEnergy;
+    const enLeft = L2.en.x !== void 0, enX = enLeft ? L2.en.x + 36 + (MAX_ENERGY2 - 1) * 44 : L2.en.xr;
     label("\u80FD\u91CF", enLeft ? L2.en.x : L2.en.xr, L2.en.y, font(lp), enLeft ? "left" : "right", KEY);
-    for (let i = 0; i < MAX_ENERGY; i++) {
-      const x = enX - 18 - (MAX_ENERGY - 1 - i) * 44, y = L2.en.y + 40;
+    for (let i = 0; i < MAX_ENERGY2; i++) {
+      const x = enX - 18 - (MAX_ENERGY2 - 1 - i) * 44, y = L2.en.y + 40;
       P.push(x, y, 0.25);
       if (i < h.energy) SHARD.paint(P, 1.45);
       else P.ink(shardQuad(1.45), "c", TONE.spent);
@@ -2080,7 +3340,7 @@
     if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
-  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false };
+  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false, content: false, best: null };
   var DIRTY_PAD = 12;
   var DIRTY_MAX = 24;
   function render(v, ui, cells) {
@@ -2088,7 +3348,9 @@
     texts = [];
     const rebaked = ensureStatic(v.statics);
     let rects = null, only = null;
-    if (cells && !rebaked && cells.length <= DIRTY_MAX && !v.banner && !v.help && !v.kick && !v.plates && hudCached(hudKeyOf(v, ui))) {
+    chooseBtn = null;
+    bannerBtn = null;
+    if (cells && !rebaked && cells.length <= DIRTY_MAX && !v.banner && !v.help && !v.choose && !v.kick && !v.plates && hudCached(hudKeyOf(v, ui))) {
       rects = cells.map((c) => [L2.BX + c[0] * CELL - DIRTY_PAD, L2.BY + c[1] * CELL - DIRTY_PAD, CELL + DIRTY_PAD * 2, CELL + DIRTY_PAD * 2]);
       only = /* @__PURE__ */ new Set();
       for (const c of cells) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -2105,19 +3367,22 @@
   }
   var hudKeyOf = (v, ui) => JSON.stringify([layoutVersion, v.hud, v.message, ui]);
   var boardRect = () => ({ x: L2.BX, y: L2.BY, w: BOARD, h: BOARD });
+  var hpEnd = null;
+  var overlayRects = () => ({ hpRight: hpEnd ? hpEnd.right : void 0, hpY: hpEnd ? hpEnd.y : void 0, sound: L2.snd ? { x: L2.snd.x, y: L2.snd.y, w: L2.snd.w, h: L2.snd.h } : null, boons: chooseBtn, endless: bannerBtn && bannerBtn.endless ? bannerBtn.endless : null, again: bannerBtn && bannerBtn.again ? bannerBtn.again : null });
   var buttonRects = () => ({
     wait: L2.btn.wait || null,
     restart: L2.btn.restart || null,
     help: L2.btn.help || { x: L2.help.xr - 96, y: L2.help.y - 16, w: 100, h: 64 },
     sound: L2.snd ? { x: L2.snd.x, y: L2.snd.y, w: L2.snd.w, h: L2.snd.h } : null
   });
-  var NAME = { C: "\u8FFD\u5175", T: "\u7832\u624B", S: "\u76FE\u5175", D: "\u6697\u6F6E" };
-  var HIT = { C: "\u88AB\u8FFD\u5175\u6253\u4E2D", T: "\u88AB\u7832\u624B\u5C04\u4E2D", S: "\u88AB\u76FE\u5175\u6253\u4E2D", D: "\u88AB\u6697\u6F6E\u541E\u6C92" };
+  var NAME = { C: "\u8FFD\u5175", T: "\u7832\u624B", S: "\u76FE\u5175", D: "\u5206\u88C2\u9AD4", d: "\u5C0F\u88C2\u7247", G: "\u885D\u92D2\u7378", N: "\u5B75\u5DE2" };
+  var HIT = { C: "\u88AB\u8FFD\u5175\u6253\u4E2D", T: "\u88AB\u7832\u624B\u5C04\u4E2D", S: "\u88AB\u76FE\u5175\u6253\u4E2D", D: "\u88AB\u6697\u6F6E\u541E\u6C92", G: "\u88AB\u885D\u92D2\u7378\u649E\u4E0A", B: "\u88AB\u71C8\u7C60\u70B8\u5230", P: "\u88AB\u5206\u88C2\u9AD4\u6253\u4E2D", F: "\u88AB\u5C0F\u88C2\u7247\u6253\u4E2D" };
   function deathText(s) {
     return `\u6B7B\u56E0\uFF1A\u7B2C ${s.death.turn} \u56DE\u5408\u5728\u7B2C ${s.death.floor} \u5C64${HIT[s.death.by]}`;
   }
   function statusText(s) {
-    return `\u5C64 ${s.floor}/${FLOORS}\u3000\u751F\u547D ${s.hp}\u3000\u80FD\u91CF ${s.energy}/${MAX_ENERGY}\u3000\u56DE\u5408 ${s.turn}\u3000\u6575\u4EBA ${s.enemies.length}`;
+    if (s.content) return `\u5C64 ${s.floor}${s.endless ? "\uFF08\u7121\u76E1\uFF09" : "/" + s.floors}\u3000${zoneName(s)}\u3000\u751F\u547D ${s.hp}/${s.maxHp}\u3000\u80FD\u91CF ${s.energy}/${s.maxEnergy}\u3000\u56DE\u5408 ${s.turn}\u3000\u6575\u4EBA ${s.enemies.length}\u3000\u5206\u6578 ${s.score}${s.status === "choosing" ? "\u3000\u9078\u4E0A\u5149\uFF1A" + s.offer.map((id, i) => `${i + 1} ${BOON[id].name}\uFF08${BOON[id].desc}\uFF09`).join("\uFF1B") : ""}`;
+    return `\u5C64 ${s.floor}/${s.floors}\u3000\u751F\u547D ${s.hp}\u3000\u80FD\u91CF ${s.energy}/${s.maxEnergy}\u3000\u56DE\u5408 ${s.turn}\u3000\u6575\u4EBA ${s.enemies.length}`;
   }
   function tideText(s) {
     if (s.t0 <= 0) return "";
@@ -2133,8 +3398,9 @@
     const parts = [];
     const kills = ev.filter((e) => e.type === "kill");
     if (kills.length) parts.push(`\u64CA\u6BBA ${kills.map((k) => NAME[k.enemy]).join("\u3001")}`);
-    const turns = ev.filter((e) => e.type === "turn").length;
+    const turns = ev.filter((e) => e.type === "turn" || e.type === "mirror").length;
     if (turns) parts.unshift(turns > 1 ? `\u6298\u5C04 ${turns} \u6B21` : "\u6298\u5C04");
+    if (ev.some((e) => e.type === "warp")) parts.unshift("\u7A7F\u904E\u5149\u9580");
     const shards = ev.filter((e) => e.type === "shard").length;
     if (shards) parts.push(`\u788E\u7247 +${shards}`);
     for (const e of ev) {
@@ -2144,8 +3410,18 @@
       if (e.type === "recycle") parts.push(`\u56DE\u6536\u788E\u7247 +${e.gained}`);
       if (e.type === "tide") parts.push("\u6697\u6F6E\u5F80\u5167\u4E00\u5708");
       if (e.type === "hurt") parts.push(e.by === "D" ? "\u7AD9\u5728\u6697\u6F6E\u88E1\uFF0C\u751F\u547D \u22121" : `${HIT[e.by]}\uFF0C\u751F\u547D \u22121`);
+      if (e.type === "film") parts.push("\u8584\u819C\u64CB\u4E0B\u4E00\u6B21\u50B7\u5BB3");
+      if (e.type === "blast") parts.push(e.lamps.length > 1 ? `\u71C8\u7C60\u9023\u7206 ${e.lamps.length} \u500B` : "\u71C8\u7C60\u7206\u70B8");
+      if (e.type === "crack" && e.by === "dash") parts.push("\u649E\u788E\u88C2\u7246");
+      if (e.type === "split") parts.push("\u5206\u88C2\u6210\u5C0F\u88C2\u7247");
+      if (e.type === "spawn") parts.push("\u5B75\u5DE2\u751F\u51FA\u8FFD\u5175");
+      if (e.type === "echo") parts.push("\u56DE\u97FF +1");
+      if (e.type === "score") parts.push(`${e.n} \u9023\u6BBA +${e.add} \u5206`);
+      if (e.type === "clear") parts.push(`\u7B2C ${e.floor} \u5C64\u6E05\u5B8C`);
+      if (e.type === "boon") parts.push(`\u4E0A\u5149\uFF1A${BOON[e.id].name}`);
       if (e.type === "floor") parts.push(`\u7B2C ${e.floor} \u5C64`);
       if (e.type === "win") parts.push("\u901A\u95DC");
+      if (e.type === "endless") parts.push("\u7121\u76E1\u958B\u59CB");
     }
     return parts.join("\u3000");
   }
@@ -2164,24 +3440,64 @@
   };
   function enemyAng(s, e) {
     if (e.type === "S") return angOf(DIRS[e.face || "R"]);
-    if (e.intent && e.intent.k === "fire") return angOf(DIRS[e.intent.dir]);
-    if (e.type === "C" && e.intent && e.intent.k === "move") return angOf([e.intent.x - e.x, e.intent.y - e.y]);
+    if (e.type === "N") return 0;
+    if (e.intent && (e.intent.k === "fire" || e.intent.k === "charge")) return angOf(DIRS[e.intent.dir]);
+    if (e.type !== "T" && e.intent && e.intent.k === "move") return angOf([e.intent.x - e.x, e.intent.y - e.y]);
     return angOf(dirTo(e.x, e.y, s.px, s.py));
   }
   function threatsOf(s, tone) {
     const out = [];
-    for (const e of s.enemies) {
-      if (!e.intent || e.intent.k !== "move") continue;
-      const kind = e.type === "T" ? "move" : "hit";
-      const same = out.find((t) => t.x === e.intent.x && t.y === e.intent.y);
+    const add = (x, y, kind) => {
+      const same = out.find((t) => t.x === x && t.y === y);
       if (same) {
         if (kind === "hit") same.kind = "hit";
-      } else out.push({ x: e.intent.x, y: e.intent.y, kind, tone });
+      } else out.push({ x, y, kind, tone });
+    };
+    for (const e of s.enemies) {
+      const it = e.intent;
+      if (!it) continue;
+      if (it.k === "move") add(it.x, it.y, e.type === "T" ? "move" : "hit");
+      else if (it.k === "spawn" && it.x !== void 0) add(it.x, it.y, "move");
+      else if ((it.k === "fire" || it.k === "charge") && it.hit) {
+        add(it.hit.x, it.hit.y, "move");
+        if (it.hit.k === "lamp" && s.obj) for (const c of blastPlan(s, [[it.hit.x, it.hit.y]]).cells) add(c[0], c[1], "hit");
+      }
     }
     return out;
   }
-  var raysOf = (s) => s.enemies.filter((e) => e.intent && e.intent.k === "fire").map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
-  var hudOf = (s) => ({ floor: s.floor, turn: s.turn, hp: s.hp, energy: s.energy, cd: tideCountdown(s), dark: s.dark, tide: s.t0 > 0, tideFull: s.tideFull, seed: s.seed });
+  var lineOf = (e) => ({ cells: e.intent.cells, dir: e.intent.dir, dirs: e.intent.dirs });
+  var raysOf = (s) => s.enemies.filter((e) => e.intent && e.intent.k === "fire").map(lineOf);
+  var chargesOf = (s) => s.enemies.filter((e) => e.intent && e.intent.k === "charge").map(lineOf);
+  var hudOf = (s) => ({
+    floor: s.floor,
+    turn: s.turn,
+    hp: s.hp,
+    energy: s.energy,
+    cd: tideCountdown(s),
+    dark: s.dark,
+    tide: s.t0 > 0,
+    tideFull: s.tideFull,
+    seed: s.seed,
+    floors: s.floors,
+    maxHp: s.maxHp,
+    maxEnergy: s.maxEnergy,
+    endless: s.endless,
+    zone: s.content ? zoneName(s) : "",
+    score: s.content ? s.score : void 0,
+    boons: s.content ? s.boons : null
+  });
+  function objsOf(s, pv, skip) {
+    const out = [];
+    if (!s.obj) return out;
+    const inList = (list, x, y) => !!list && list.some((c) => c[0] === x && c[1] === y);
+    for (let i = 0; i < W * H; i++) {
+      const o = s.obj[i], x = i % W, y = (i - x) / W;
+      if (!o || skip && skip(x, y)) continue;
+      const hot = !!pv && (inList(pv.lamps, x, y) || inList(pv.cracks, x, y) || inList(pv.hot, x, y) || pv.bump && pv.bump[0] === x && pv.bump[1] === y);
+      out.push({ x, y, o, hot, covered: o === "G" && occupied(s, x, y) });
+    }
+    return out;
+  }
   var occupied = (s, x, y) => s.px === x && s.py === y || !!enemyAt(s, x, y) || s.shards.some((c) => c.x === x && c.y === y);
   var prismsOf = (s, pv, time) => (s.prisms || []).map((p) => ({
     x: p.x,
@@ -2191,7 +3507,11 @@
     hot: !!pv && pv.hot.some((h) => h[0] === p.x && h[1] === p.y),
     core: 0.6 + 0.05 * Math.round(0.5 + 0.5 * Math.sin(TAU2 * (qt(time || 0, 0.3) / 1.8 + phaseOf(p.x, p.y))))
   }));
-  var bannerOf = (s, p, w) => s.status === "playing" ? null : { kind: s.status, p, w, line: s.status === "won" ? `\u5171 ${s.turn} \u56DE\u5408\uFF0C\u6E05\u5B8C 5 \u5C64` : deathText(s) };
+  var bannerOf = (s, p, w) => s.status !== "won" && s.status !== "lost" ? null : Object.assign(
+    { kind: s.status, p, w, line: s.status === "won" ? `\u5171 ${s.turn} \u56DE\u5408\uFF0C\u6E05\u5B8C ${s.floors} \u5C64` : deathText(s) },
+    s.content ? { score: s.score, floor: s.floor, canEndless: s.status === "won" && !s.endless } : {}
+  );
+  var chooseOf = (s, cursor2) => s.status === "choosing" && s.offer ? { offer: s.offer, cursor: cursor2 === void 0 ? -1 : cursor2, floor: s.floor, endless: s.endless } : null;
   var qt = (time, step2, ph) => Math.floor(time / step2 + (ph || 0)) * step2;
   function clockOf(time) {
     const lv = Math.round((0.5 + 0.5 * Math.sin(TAU2 * qt(time, 0.2) / 1.6)) * 2);
@@ -2200,29 +3520,48 @@
   function previewOf(s, dir) {
     const path = dashPath(s, dir);
     const segs = [];
-    let from = [s.px, s.py], first = 0, d = dir;
-    for (const t of path.turns) {
-      segs.push({ from, dir: d, len: t.i + 1 - first, first });
-      from = [t.x, t.y];
-      first = t.i + 1;
-      d = t.dir;
+    let from = [s.px, s.py], first = 0, d = dir, warped = false;
+    const brk = path.turns.map((t) => ({ at: t.i, t }));
+    if (path.warp) brk.push({ at: path.warp.i - 1, w: path.warp });
+    brk.sort((p, q) => p.at - q.at);
+    for (const b of brk) {
+      if (b.t) {
+        segs.push({ from, dir: d, len: b.t.i + 1 - first, first, warp: warped });
+        from = [b.t.x, b.t.y];
+        first = b.t.i + 1;
+        d = b.t.dir;
+        warped = false;
+      } else {
+        segs.push({ from, dir: d, len: b.w.i - first, first, warp: warped, toWarp: true });
+        from = b.w.to;
+        first = b.w.i + 1;
+        warped = true;
+      }
     }
-    segs.push({ from, dir: d, len: path.cells.length - first, first });
+    segs.push({ from, dir: d, len: path.cells.length - first, first, warp: warped });
+    const hot = path.turns.map((t) => [t.x, t.y]).concat(path.halt ? [[path.halt.x, path.halt.y]] : []);
+    if (path.warp) hot.push(path.warp.from, path.warp.to);
     return {
       dir,
       endDir: d,
       segs,
-      hot: path.turns.map((t) => [t.x, t.y]).concat(path.halt ? [[path.halt.x, path.halt.y]] : []),
+      hot,
       cells: path.cells,
       blocked: !!path.blocked,
       occupied: path.cells.map((c) => !!enemyAt(s, c[0], c[1])),
-      kills: path.kills.map((e) => e.id)
+      kills: path.kills.map((e) => e.id),
+      blast: path.blast || [],
+      lamps: path.lamps || [],
+      cracks: path.cracks || [],
+      bump: path.bump || null
     };
   }
   function idleEnemy(s, e, time, k, marked) {
     const ang = enemyAng(s, e), ph = phaseOf(e.id, 3);
     const v = { type: e.type, x: e.x, y: e.y, ang, open: 0, marked };
-    if (!k) return v;
+    if (e.type === "N") v.cd = e.cd;
+    if (e.intent && (e.intent.k === "wake" || e.intent.k === "stun")) v.tone = 0.5;
+    if (!k || !"CST".includes(e.type)) return v;
     if (e.type === "C") {
       const q = frac(qt(time, 0.2, ph) / 1.4 + ph);
       const open = q < 0.5 ? 0.8 * E.inOutSine(q / 0.5) : q < 0.6 ? 0.8 * (1 - (q - 0.5) / 0.1) : 0;
@@ -2243,7 +3582,7 @@
     const preview = o.previewDir && playing ? previewOf(s, o.previewDir) : null;
     const tp = qt(time, 0.4);
     const br = Math.sin(TAU2 * tp / 2.4) * k, flick = k && frac(time / 3.8) < 0.06 ? 0.07 : 0;
-    const threats = playing ? threatsOf(s, 1) : [], rays = playing ? raysOf(s) : [];
+    const threats = playing ? threatsOf(s, 1) : [], rays = playing ? raysOf(s) : [], charges = playing ? chargesOf(s) : [];
     const warnRing = tideCountdown(s) === 1 && playing ? s.dark : -1;
     const v = {
       statics: s,
@@ -2263,9 +3602,14 @@
       kick: null,
       plates: null,
       prisms: prismsOf(s, preview, time),
+      objs: objsOf(s, preview),
+      charges,
+      trail: playing ? s.trail || [] : [],
+      blasts: [],
+      choose: chooseOf(s, o.cursor),
       hud: hudOf(s),
       banner: bannerOf(s, 1, 1),
-      help: !!o.help,
+      help: o.help || false,
       message: o.message
     };
     if (playing && time) {
@@ -2287,6 +3631,7 @@
       for (const q of v.prisms) add(q.x, q.y, q.core);
       for (const t of threats) add(t.x, t.y, v.clock.threat);
       for (const r of rays) for (const c of r.cells) add(c[0], c[1], v.clock.ray);
+      for (const r of charges) for (const c of r.cells) add(c[0], c[1], v.clock.corner);
       if (warnRing >= 0) {
         for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (ring(i, j) === warnRing) add(i, j, v.clock.wave);
       }
@@ -2350,7 +3695,31 @@
       }
     };
   }
+  function menuAnim(a, b, action) {
+    const ev = b.log[b.log.length - 1].events;
+    const toFloor = ev.some((e) => e.type === "floor");
+    const tIn = 0.1, dur = toFloor ? tIn + TIME.floorIn : 0.12;
+    const imp = toFloor ? [{ t: tIn + TIME.floorIn * 0.92, v: [0, KICK.stamp] }] : [];
+    const cues = toFloor ? [{ t: 0, k: "boon" }, { t: tIn, k: "floor" }] : [{ t: 0, k: "boon" }];
+    return {
+      dur,
+      skipAt: 0,
+      cues,
+      view(t, o) {
+        if (toFloor && t < tIn) {
+          const v0 = idleView(a, Object.assign({}, o, { time: 0, cursor: Number(action[1]) }));
+          return v0;
+        }
+        const v = idleView(b, Object.assign({}, o, { time: 0 }));
+        v.clock = clockOf(o.time || 0);
+        if (toFloor && t < tIn + TIME.floorIn * 0.92) v.plates = platesAt(ramp(t, tIn, tIn + TIME.floorIn * 0.92), false);
+        v.kick = kickOf(imp, t);
+        return v;
+      }
+    };
+  }
   function turnAnim(a, b, action) {
+    if (action[0] === "P" || action === "E") return menuAnim(a, b, action);
     const ev = b.log[b.log.length - 1].events;
     const dash = action[0] === "S";
     const walk = !dash && action !== "W";
@@ -2358,10 +3727,12 @@
     const path = dash ? dashPath(a, action[1]) : null;
     const cells = dash ? path.cells : [];
     const n = cells.length;
-    const dirAt = (c) => dash ? DIRS[path.dirs[Math.max(0, Math.min(n - 1, Math.floor(c)))]] : d;
+    const dirAt = (c) => dash && n > 0 ? DIRS[path.dirs[Math.max(0, Math.min(n - 1, Math.floor(c)))]] : d;
+    const warpI = path && path.warp ? path.warp.i : -1;
     const posAt = (c) => {
-      if (c <= 0) return [a.px + d[0] * c, a.py + d[1] * c];
+      if (c <= 0 || n === 0) return [a.px + d[0] * Math.min(c, 0.3), a.py + d[1] * Math.min(c, 0.3)];
       const i = Math.floor(c);
+      if (i === warpI) return c - i < 0.5 ? cells[i - 1] : cells[i];
       if (i >= n) {
         const l = cells[n - 1], dl = dirAt(n - 1);
         return [l[0] + dl[0] * (c - n), l[1] + dl[1] * (c - n)];
@@ -2374,24 +3745,42 @@
       return i < 0 ? d : DIRS[path.dirs[i]];
     };
     const kills = ev.filter((e) => e.type === "kill");
-    const floorEv = ev.find((e) => e.type === "floor");
+    const floorEv = ev.find((e) => e.type === "floor" || e.type === "clear");
     const won = ev.some((e) => e.type === "win");
     const lost = b.status === "lost";
     const tideEv = ev.find((e) => e.type === "tide");
     const charge = ev.some((e) => e.type === "charge");
     const TE = dash ? TIME.dashAnt + TIME.dashSlide : walk ? TIME.walk : TIME.wait;
-    const cellTime = (i) => TIME.dashAnt + TIME.dashSlide * E.slideInv((i + 1) / n);
+    const cellTime = (i) => n ? TIME.dashAnt + TIME.dashSlide * E.slideInv((Math.max(0, i) + 1) / n) : TE;
     const passTime = (x, y) => dash ? cellTime(cells.findIndex((c) => c[0] === x && c[1] === y)) : TE * 0.6;
+    const tFire = TE + TIME.fireWind;
+    const blasts = ev.filter((e) => e.type === "blast").map((e) => ({ e, t: e.late ? e.by === "T" ? tFire + 0.04 : TE + TIME.enemyMove : passTime(e.lamps[0][0], e.lamps[0][1]) }));
+    const blastT = (late) => {
+      const q = blasts.find((x) => !!x.e.late === !!late);
+      return q ? q.t : late ? tFire + 0.04 : TE;
+    };
+    const cracks = ev.filter((e) => e.type === "crack").map((e) => ({ x: e.x, y: e.y, shard: e.shard, t: e.by === "dash" ? TE : e.by === "blast" ? blastT(e.late) : e.by === "ray" ? tFire + 0.03 : TE + TIME.enemyMove }));
+    let nthBlast = 0, nthLate = 0;
     const killed = kills.map((k) => {
-      const e = a.enemies.find((q) => q.x === k.x && q.y === k.y);
-      return { e, t: passTime(k.x, k.y), ang: enemyAng(a, e), d: dirOfCell(k.x, k.y) };
+      const e = k.id !== void 0 ? a.enemies.find((q) => q.id === k.id) : a.enemies.find((q) => q.x === k.x && q.y === k.y);
+      if (!e) return null;
+      const t = k.late ? (k.via === "ray" ? tFire + 0.03 : k.via === "blast" ? blastT(true) + 0.02 : TE + TIME.enemyMove * 0.85) + 0.035 * nthLate++ : k.via === "blast" ? blastT(false) + 0.02 + 0.035 * nthBlast++ : passTime(k.x, k.y);
+      return { e, x: k.x, y: k.y, t, ang: enemyAng(a, e), d: k.late || k.via === "blast" ? [1, 0] : dirOfCell(k.x, k.y), shard: e.type !== "d" };
+    }).filter(Boolean);
+    const splitEv = ev.filter((e) => e.type === "split");
+    const born = b.enemies.filter((e) => !a.enemies.some((q) => q.id === e.id)).map((e) => {
+      const sp = splitEv.find((q) => q.cells.some((c) => c[0] === e.x && c[1] === e.y));
+      const parent = sp && killed.find((k) => k.x === sp.x && k.y === sp.y);
+      return { e, t: parent ? parent.t + 0.12 : TE + TIME.enemyMove * 0.8 };
     });
+    const trailCells = (a.trail || []).concat(dash && a.boons && a.boons.includes("trail") ? [[a.px, a.py]].concat(cells.slice(0, -1)) : []);
+    const recoils = ev.filter((e) => e.type === "recoil");
+    const rushes = ev.filter((e) => e.type === "rush");
     const picked = ev.filter((e) => e.type === "shard").map((e) => ({ x: e.x, y: e.y, t: passTime(e.x, e.y) }));
     const enemyPhase = !floorEv && !won && !b.chaining;
     const movers = enemyPhase ? a.enemies.filter((e) => !killed.some((k) => k.e === e) && b.enemies.some((q) => q.id === e.id)) : [];
     const startOf = (e) => TE + Math.max(0, movers.indexOf(e)) % 3 * TIME.enemyStagger;
     const attackers = movers.filter((e) => e.type !== "T" && e.intent.k === "move" && e.intent.x === b.px && e.intent.y === b.py);
-    const tFire = TE + TIME.fireWind;
     const tT = TE + TIME.tideDelay;
     const used = [];
     const hurts = ev.filter((e) => e.type === "hurt").map((e) => {
@@ -2400,12 +3789,19 @@
         const g = movers.find((q) => q.type === "T" && q.intent.k === "fire" && q.intent.cells.some((c) => c[0] === b.px && c[1] === b.py));
         return { by: "T", t: tFire + 0.02, d: g ? DIRS[g.intent.dir] : [1, 0] };
       }
-      const at = attackers.find((q) => q.type === e.by && !used.includes(q)) || attackers.find((q) => !used.includes(q));
+      if (e.by === "B") return { by: "B", t: blastT(true), d: [0, 1] };
+      if (e.by === "G" && !attackers.some((q) => q.type === "G")) {
+        const g = a.enemies.find((q) => q.type === "G" && q.intent.k === "charge");
+        return { by: "G", t: TE + TIME.enemyMove, d: g ? DIRS[g.intent.dirs[g.intent.dirs.length - 1] || g.intent.dir] : [1, 0] };
+      }
+      const who = { P: "D", F: "d" }[e.by] || e.by;
+      const at = attackers.find((q) => q.type === who && !used.includes(q)) || attackers.find((q) => !used.includes(q));
       if (at) used.push(at);
       return { by: e.by, t: (at ? startOf(at) : TE) + TIME.enemyMove * TIME.enemyHit, d: at ? dirTo(at.x, at.y, b.px, b.py) : [1, 0] };
     });
     let endB = TE + TIME.enemy;
     if (tideEv) endB = Math.max(endB, tT + TIME.tide);
+    if (enemyPhase && (blasts.some((q) => q.e.late) || rushes.length)) endB = Math.max(endB, TE + TIME.enemyMove + 0.14);
     const tPop = endB;
     const lastKill = Math.max(0, ...killed.map((k) => k.t));
     const FLOOR_HOLD = 0.14;
@@ -2438,19 +3834,33 @@
     const toRt = (t) => t + HS * stops.filter((s) => s < t).length;
     const impulses = [];
     for (const k of killed) impulses.push({ t: toRt(k.t), v: [k.d[0] * KICK.kill, k.d[1] * KICK.kill] });
-    for (const k of killed) impulses.push({ t: toRt(k.t + TIME.stampDelay + TIME.stampDrop), v: [0, KICK.stamp] });
+    for (const k of killed) if (k.shard) impulses.push({ t: toRt(k.t + TIME.stampDelay + TIME.stampDrop), v: [0, KICK.stamp] });
+    for (const q of blasts) impulses.push({ t: toRt(q.t), v: [0, KICK.hurt * 0.8] });
+    for (const c of cracks) impulses.push({ t: toRt(c.t), v: [d[0] * 3, d[1] * 3 + 1] });
     for (const h of hurts) impulses.push(h.by === "D" ? { t: toRt(h.t), tide: true } : { t: toRt(h.t), v: [h.d[0] * KICK.hurt, h.d[1] * KICK.hurt], wide: true });
     if (floorEv) impulses.push({ t: toRt(tIn + TIME.floorIn * 0.92), v: [0, KICK.stamp] });
     if (won || lost) impulses.push({ t: toRt(tBan + TIME.banner), v: [0, KICK.stamp * 1.6] });
     const scrapSet = killed.map((k) => {
       const base = angOf(k.d), list = [];
       for (let i = 0; i < 6; i++) {
-        const r1 = phaseOf(k.e.x * 7 + i, k.e.y * 13 + 1), r2 = phaseOf(k.e.x * 3 + i * 5, k.e.y + 9), r3 = phaseOf(i, k.e.x + k.e.y * 7);
+        const r1 = phaseOf(k.x * 7 + i, k.y * 13 + 1), r2 = phaseOf(k.x * 3 + i * 5, k.y + 9), r3 = phaseOf(i, k.x + k.y * 7);
         const ang = base + (r1 - 0.5) * 2.2, dist = 0.32 + 0.5 * r2;
         list.push({ dx: Math.cos(ang) * dist, dy: Math.sin(ang) * dist, rot: r3 * TAU2, spin: (r1 - 0.5) * 7, k: 0.05 + 0.035 * r2, ink: i % 3 === 0 ? "c" : i % 3 === 1 ? "r" : "rc" });
       }
       return { k, list };
     });
+    for (const c of cracks) {
+      const list = [];
+      for (let i = 0; i < 6; i++) {
+        const r1 = phaseOf(c.x * 5 + i, c.y * 11 + 2), r2 = phaseOf(c.x + i * 3, c.y * 7 + 4);
+        const ang = i / 6 * TAU2 + r1, dist = 0.3 + 0.4 * r2;
+        list.push({ dx: Math.cos(ang) * dist, dy: Math.sin(ang) * dist, rot: r1 * TAU2, spin: (r2 - 0.5) * 6, k: 0.07 + 0.04 * r2, ink: "c" });
+      }
+      scrapSet.push({ k: { x: c.x, y: c.y, t: c.t }, list });
+    }
+    const goneAt = [];
+    for (const c of cracks) goneAt.push({ x: c.x, y: c.y, t: c.t });
+    for (const q of blasts) for (const c of q.e.lamps) goneAt.push({ x: c[0], y: c[1], t: q.t });
     function view(rt, o) {
       const t = toTl(rt);
       if (floorEv && t >= tIn) {
@@ -2467,6 +3877,7 @@
         pl.sx = dc[0] ? k : q;
         pl.sy = dc[1] ? k : q;
       };
+      const bumpOnly = dash && n === 0;
       if (walk) {
         const r = ramp(t, 0, TIME.walk), p = E.inOutSine(r);
         pl.x = a.px + d[0] * p;
@@ -2493,21 +3904,23 @@
         } else {
           const q = ramp(t, TE, TE + TIME.dashSettle);
           dc = dirAt(n - 1);
-          c = path.blocked ? n - 0.14 * E.rebound(q) : n + 0.16 * E.rebound(q);
+          c = bumpOnly ? 0.3 * E.rebound(q) : path.blocked || path.bump ? n - 0.14 * E.rebound(q) : n + 0.16 * E.rebound(q);
           const s = 1 - E.outBack(Math.min(1, q * 1.5));
           along(1 - (path.blocked ? 0.36 : 0.26) * s, 1 + (path.blocked ? 0.28 : 0.2) * s);
         }
         [pl.x, pl.y] = posAt(c);
-        if (t >= TIME.dashAnt) {
+        if (t >= TIME.dashAnt && n) {
           const cc = Math.min(c, n);
           const fade = 1 - steps(ramp(t, TE, TE + 0.24), 4);
           for (let g = 0; g + 0.3 < cc; g += 0.8) {
+            if (Math.floor(g) === warpI) continue;
             const gp = posAt(g);
             ghosts.push({ x: gp[0], y: gp[1], ang: dirAt(g)[1] ? Math.PI / 2 : 0, tone: Math.min(0.9, 0.3 + 0.12 * g) * fade });
           }
           let corner = 0;
           const head = Math.max(0, cc - 0.2);
           for (const tn of path.turns) if (tn.i + 1 <= head) corner = tn.i + 1;
+          if (warpI >= 0 && warpI + 1 <= head) corner = Math.max(corner, warpI + 1);
           const heal = Math.max(corner, E.inOutSine(ramp(t, TE + 0.12, TE + 0.3)) * n);
           if (head - heal > 0.1) {
             const p0 = posAt(heal), p1 = posAt(head);
@@ -2535,19 +3948,27 @@
       const scraps = [];
       for (const e of a.enemies) {
         const k = killed.find((q2) => q2.e === e);
+        const still2 = e.intent.k === "wake" || e.intent.k === "stun" ? 0.5 : void 0;
         if (k) {
-          if (t < k.t) enemies.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, open: 0, marked: true });
-          else if (t < k.t + TIME.killSplit) dying2.push({ type: e.type, x: e.x, y: e.y, ang: k.ang, e: (t - k.t) / TIME.killSplit, axis: k.d[0] ? "h" : "v" });
+          const late = k.x !== e.x || k.y !== e.y ? ramp(t, TE, k.t) : 0;
+          if (t < k.t) enemies.push({ type: e.type, x: e.x + (k.x - e.x) * late, y: e.y + (k.y - e.y) * late, ang: k.ang, open: 0, marked: !ev.find((q2) => q2.type === "kill" && q2.id === e.id && q2.late), cd: e.cd, tone: still2 });
+          else if (t < k.t + TIME.killSplit) dying2.push({ type: e.type, x: k.x, y: k.y, ang: k.ang, e: (t - k.t) / TIME.killSplit, axis: k.d[0] ? "h" : "v" });
           continue;
         }
         const nb = b.enemies.find((q2) => q2.id === e.id);
         const a0 = enemyAng(a, e);
+        const rc = recoils.find((q2) => q2.id === e.id);
+        if (rc) {
+          const p = E.outQuart(ramp(t, TE, TE + 0.14));
+          enemies.push({ type: e.type, x: rc.from[0] + (rc.to[0] - rc.from[0]) * p, y: rc.from[1] + (rc.to[1] - rc.from[1]) * p, ang: a0, open: 0, cd: e.cd, tone: t >= TE ? 0.5 : still2 });
+          continue;
+        }
         if (!nb || !enemyPhase || t < TE) {
-          enemies.push({ type: e.type, x: e.x, y: e.y, ang: a0, open: 0 });
+          enemies.push({ type: e.type, x: e.x, y: e.y, ang: a0, open: 0, cd: e.cd, tone: still2 });
           continue;
         }
         const q = ramp(t, startOf(e), startOf(e) + TIME.enemyMove);
-        const v = { type: e.type, x: e.x, y: e.y, ang: a0, open: 0 };
+        const v = { type: e.type, x: e.x, y: e.y, ang: a0, open: 0, cd: t >= tPop ? nb.cd : e.cd, tone: t >= tPop ? void 0 : still2 };
         const moved = nb.x !== e.x || nb.y !== e.y;
         const attack = attackers.includes(e);
         const fw = [Math.cos(a0), Math.sin(a0)];
@@ -2558,7 +3979,19 @@
           const p = E.outQuad(ramp(q, 0.25, 1));
           v.x = e.x + (nb.x - e.x) * p;
           v.y = e.y + (nb.y - e.y) * p;
-        } else if (e.type === "C") {
+        } else if (e.intent.k === "charge") {
+          const rs = rushes.find((r0) => r0.id === e.id);
+          const stop = e.intent.cells.findIndex((c) => c[0] === nb.x && c[1] === nb.y);
+          const pts = [[e.x, e.y]].concat(rs && stop >= 0 ? e.intent.cells.slice(0, stop + 1) : []);
+          const f = E.slide(q) * (pts.length - 1), i0 = Math.min(pts.length - 1, Math.floor(f)), i1 = Math.min(pts.length - 1, i0 + 1);
+          v.x = pts[i0][0] + (pts[i1][0] - pts[i0][0]) * (f - i0);
+          v.y = pts[i0][1] + (pts[i1][1] - pts[i0][1]) * (f - i0);
+          if (i1 !== i0) v.ang = angOf([pts[i1][0] - pts[i0][0], pts[i1][1] - pts[i0][1]]);
+          if (q < 1 && pts.length > 1) {
+            v.sx = 1.25;
+            v.sy = 0.85;
+          }
+        } else if (e.type !== "T" && e.type !== "N" && e.intent.k === "move") {
           const crouch = E.hop(ramp(q, 0, 0.3));
           const p = E.inOutSine(ramp(q, 0.22, 1)), hop = E.hop(ramp(q, 0.22, 1));
           v.x = e.x + (nb.x - e.x) * p - fw[0] * 0.07 * crouch;
@@ -2593,18 +4026,27 @@
           v.sy = 1;
           if (e.type === "S") v.bob = q < hitAt ? 0 : 2 * (1 - ramp(q, hitAt, 1));
         }
-        if (popped && e.type !== "S") v.ang = angLerp(a0, enemyAng(b, nb), E.outQuad(ramp(t, tPop, tPop + TIME.intentPop)));
+        if (popped && e.type !== "S") v.ang = angLerp(v.ang, enemyAng(b, nb), E.outQuad(ramp(t, tPop, tPop + TIME.intentPop)));
         enemies.push(v);
+      }
+      for (const q of born) {
+        if (t < q.t || !b.enemies.includes(q.e)) continue;
+        enemies.push({ type: q.e.type, x: q.e.x, y: q.e.y, ang: enemyAng(b, q.e), open: 0, k: 0.5 + 0.5 * E.outBack(ramp(t, q.t, q.t + 0.14)), tone: t >= tPop && enemyPhase ? void 0 : 0.5, cd: q.e.cd });
       }
       for (const s of scrapSet) {
         if (t < s.k.t) continue;
         const fly = E.outQuart(ramp(t, s.k.t, s.k.t + 0.26));
         const tone = 1 - steps(ramp(t, s.k.t + 0.3, s.k.t + TIME.scraps), 3);
         if (tone <= 0.02) continue;
-        for (const p of s.list) scraps.push({ x: s.k.e.x + p.dx * fly, y: s.k.e.y + p.dy * fly, rot: p.rot + p.spin * fly, k: p.k, ink: p.ink, tone });
+        for (const p of s.list) scraps.push({ x: s.k.x + p.dx * fly, y: s.k.y + p.dy * fly, rot: p.rot + p.spin * fly, k: p.k, ink: p.ink, tone });
       }
-      let threats = [], rays = [];
-      const liveRays = () => a.enemies.filter((e) => e.intent.k === "fire" && !killed.some((k) => k.e === e && t >= k.t)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir }));
+      let threats = [], rays = [], charges = [];
+      const liveRays = () => a.enemies.filter((e) => e.intent.k === "fire" && !killed.some((k) => k.e === e && t >= k.t)).map(lineOf);
+      const liveCharges = () => a.enemies.filter((e) => e.intent.k === "charge" && !killed.some((k) => k.e === e && t >= k.t)).map(lineOf);
+      if (enemyPhase && !popped && t >= TE) {
+        const tone = 1 - steps(ramp(t, TE + TIME.enemyMove * 0.7, TE + TIME.enemyMove + 0.1), 3);
+        if (tone > 0.02) charges = liveCharges().map((c) => Object.assign(c, { fire: tone }));
+      } else if (!enemyPhase || t < TE) charges = liveCharges();
       if (!enemyPhase || t < TE) {
         threats = threatsOf(a, 1).filter((th) => !killed.some((k) => t >= k.t && k.e.intent.k === "move" && k.e.intent.x === th.x && k.e.intent.y === th.y && !a.enemies.some((q) => q !== k.e && !killed.some((z) => z.e === q) && q.intent.k === "move" && q.intent.x === th.x && q.intent.y === th.y)));
         rays = liveRays();
@@ -2613,27 +4055,29 @@
         else {
           const fp = ramp(t, tFire, tFire + TIME.fire);
           const tone = fp < 0.45 ? 1 : 1 - steps(ramp(fp, 0.45, 1), 3);
-          rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone }));
+          rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => Object.assign(lineOf(e), { fire: tone }));
         }
         threats = threatsOf(a, 1).filter((th) => attackers.some((e) => e.intent.x === th.x && e.intent.y === th.y && ramp(t, startOf(e), startOf(e) + TIME.enemyMove) < TIME.enemyHit));
       } else if (b.status === "playing") {
         const tone = 0.5 + 0.5 * steps(ramp(t, tPop, tPop + TIME.intentPop), 2);
         threats = threatsOf(b, tone);
         rays = raysOf(b);
+        charges = chargesOf(b);
       }
       const shards = a.shards.filter((c) => !picked.some((p) => p.x === c.x && p.y === c.y && t >= p.t)).map((c) => ({ x: c.x, y: c.y, rot: 0.25 }));
-      for (const k of killed) {
+      for (const k of killed.filter((q) => q.shard).concat(cracks.filter((c) => c.shard))) {
         const s0 = k.t + TIME.stampDelay, s1 = s0 + TIME.stampDrop;
-        if (t < s0) continue;
+        if (t < s0 || shards.some((c) => c.x === k.x && c.y === k.y)) continue;
         if (t < s1) {
           const q = E.inQuad(ramp(t, s0, s1));
-          shards.push({ x: k.e.x, y: k.e.y, rot: 0.25 - 0.35 * (1 - q), k: 1.45 - 0.45 * q, falling: true });
-        } else shards.push({ x: k.e.x, y: k.e.y, rot: 0.25, k: 1 - 0.14 * (1 - E.outBack(ramp(t, s1, s1 + TIME.stampSettle))), impact: ramp(t, s1 + 0.04, s1 + 0.2) });
+          shards.push({ x: k.x, y: k.y, rot: 0.25 - 0.35 * (1 - q), k: 1.45 - 0.45 * q, falling: true });
+        } else shards.push({ x: k.x, y: k.y, rot: 0.25, k: 1 - 0.14 * (1 - E.outBack(ramp(t, s1, s1 + TIME.stampSettle))), impact: ramp(t, s1 + 0.04, s1 + 0.2) });
       }
       const hud = hudOf(a);
       hud.turn = b.turn;
       hud.hp = a.hp - hurts.filter((h) => t >= h.t).length;
-      hud.energy = enemyPhase && t >= TE ? b.energy : Math.min(3, a.energy - (dash && !a.chaining && t >= TIME.dashAnt ? 1 : 0) + picked.filter((p) => t >= p.t).length + (charge && t >= TE * 0.5 ? 1 : 0));
+      hud.energy = enemyPhase && t >= TE ? b.energy : Math.max(0, Math.min(a.maxEnergy, a.energy - (dash && !a.chaining && t >= TIME.dashAnt ? 1 : 0) + picked.filter((p) => t >= p.t).length + (charge && t >= TE * 0.5 ? 1 : 0)));
+      if (hud.score !== void 0 && t >= TE) hud.score = b.score;
       if (popped) {
         hud.cd = tideCountdown(b);
       }
@@ -2657,6 +4101,11 @@
         kick: kickOf(impulses, rt),
         hud,
         prisms: prismsOf(a, null, 0),
+        objs: objsOf(a, null, (x, y) => goneAt.some((g) => g.x === x && g.y === y && t >= g.t)),
+        charges,
+        trail: t < TIME.dashAnt ? a.trail || [] : enemyPhase && t >= TE + TIME.enemyMove ? [] : trailCells,
+        blasts: blasts.filter((q) => t >= q.t && t < q.t + 0.24).map((q) => ({ cells: q.e.cells.concat(q.e.lamps), tone: 1 - steps(ramp(t, q.t + 0.06, q.t + 0.24), 3) * 0.9 })),
+        choose: null,
         plates: floorEv && t >= tOut ? platesAt(ramp(t, tOut, tIn), true) : null,
         // 通關／失敗：紙條從左攤開，標題蓋印下去
         banner: ending && t >= tBan ? bannerOf(b, E.inQuad(ramp(t, tBan + 0.2, tBan + TIME.banner)), E.outQuart(ramp(t, tBan, tBan + 0.2))) : null,
@@ -2667,7 +4116,8 @@
     const cues = [];
     if (walk) cues.push({ t: 0, k: "step" });
     if (dash) {
-      cues.push({ t: TIME.dashAnt, k: "dash", n });
+      cues.push({ t: TIME.dashAnt, k: "dash", n: Math.max(1, n) });
+      if (path.warp) cues.push({ t: cellTime(path.warp.i), k: "warp" });
       for (const tn of path.turns) cues.push({ t: cellTime(tn.i), k: "turn" });
       if (path.halt) cues.push({ t: TE, k: "halt" });
       if (path.blocked) cues.push({ t: TE, k: "block" });
@@ -2678,7 +4128,15 @@
     for (const h of hurts) cues.push({ t: h.t, k: "hurt", by: h.by });
     if (tideEv) cues.push({ t: tT, k: "tideFall" });
     if (enemyPhase && !lost && tideCountdown(b) === 1 && tideCountdown(a) !== 1) cues.push({ t: tPop, k: "tideWarn" });
-    if (floorEv) cues.push({ t: tOut, k: "floor" });
+    for (const q of blasts) cues.push({ t: q.t, k: "blast", n: q.e.lamps.length });
+    for (const c of cracks) cues.push({ t: c.t, k: "crack" });
+    if (splitEv.length) cues.push({ t: Math.min(...born.map((q) => q.t), dur), k: "split" });
+    if (ev.some((e) => e.type === "spawn")) cues.push({ t: TE + TIME.enemyMove * 0.8, k: "spawn" });
+    if (rushes.length) cues.push({ t: TE, k: "rush" });
+    if (recoils.length) cues.push({ t: TE, k: "recoil" });
+    if (ev.some((e) => e.type === "film")) cues.push({ t: TE + TIME.enemyMove * TIME.enemyHit, k: "film" });
+    if (ev.some((e) => e.type === "echo")) cues.push({ t: TE, k: "echo" });
+    if (floorEv) cues.push({ t: tOut, k: floorEv.type === "clear" ? "clear" : "floor" });
     if (won) cues.push({ t: tBan, k: "win" });
     if (lost) cues.push({ t: tBan, k: "lose" });
     for (const c of cues) c.t = toRt(c.t);
@@ -2688,9 +4146,14 @@
     const full = turnAnim(a, b, action);
     const ev = b.log[b.log.length - 1].events;
     const D = TIME.reduced;
-    const gone = ev.filter((e) => e.type === "kill").map((k) => a.enemies.find((q) => q.x === k.x && q.y === k.y)).filter(Boolean);
+    if (action[0] === "P" || action === "E") return { dur: D, cues: full.cues, tailAt: 0, view: (t, o) => idleView(b, Object.assign({}, o, { time: 0 })) };
+    const gone = ev.filter((e) => e.type === "kill").map((k) => {
+      const q = k.id !== void 0 ? a.enemies.find((z) => z.id === k.id) : a.enemies.find((z) => z.x === k.x && z.y === k.y);
+      return q ? Object.assign({}, q, { x: k.x, y: k.y }) : null;
+    }).filter(Boolean);
     const hurt = ev.filter((e) => e.type === "hurt");
-    const fired = ev.some((e) => e.type === "floor" || e.type === "win") || b.chaining ? [] : a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id));
+    const fired = ev.some((e) => e.type === "floor" || e.type === "clear" || e.type === "win") || b.chaining ? [] : a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id));
+    const boom = ev.filter((e) => e.type === "blast");
     const tideEv = ev.find((e) => e.type === "tide");
     return {
       dur: D,
@@ -2701,11 +4164,14 @@
         const p = ramp(t, 0, D);
         const tone = 1 - steps(p, 3);
         if (tone > 0.02) {
-          if (!ev.some((e) => e.type === "floor")) v.dying = gone.map((e) => ({ type: e.type, x: e.x, y: e.y, ang: enemyAng(a, e), still: true, tone }));
-          v.rays = v.rays.concat(fired.map((e) => ({ cells: e.intent.cells, dir: e.intent.dir, fire: tone })));
+          if (!ev.some((e) => e.type === "floor" || e.type === "clear")) {
+            v.dying = gone.map((e) => ({ type: e.type, x: e.x, y: e.y, ang: enemyAng(a, e), still: true, tone }));
+            v.blasts = boom.map((e) => ({ cells: e.cells.concat(e.lamps), tone }));
+          }
+          v.rays = v.rays.concat(fired.map((e) => Object.assign(lineOf(e), { fire: tone })));
         }
         if (hurt.length && p < 0.5 && b.status !== "lost") v.player.hurt = hurt[hurt.length - 1].by === "D" ? "D" : "E";
-        if (tideEv && p < 1 && !ev.some((e) => e.type === "floor")) {
+        if (tideEv && p < 1 && !ev.some((e) => e.type === "floor" || e.type === "clear")) {
           v.statics = a;
           v.flood = { ring: b.dark - 1, p: Math.max(0.34, p) };
         }
@@ -2782,7 +4248,7 @@
   var HARD_SFX = 24;
   var PRIORITY_EXTRA = 8;
   var NEED = { dash: 2, kill: 2, charge: 3, block: 2, tideWarn: 2, floor: 4, win: 8, lose: 4 };
-  var PRIORITY = ["hurt", "floor", "win", "lose"];
+  var PRIORITY = ["hurt", "floor", "win", "lose", "clear", "kill"];
   var CEIL = 0.84;
   function mulberry(seed) {
     let a = seed >>> 0;
@@ -3033,6 +4499,40 @@
         const f = hz(p && p.halt ? "E6" : "A6");
         S2(t, [{ w: "triangle", f, v: 0.34, a: 1e-3, d: 0.07 }, { f: f * 1.5, v: 0.12, a: 1e-3, d: 0.04 }]);
       },
+      // ---- v0.5 新事件（第一版：沿用現有的樂器，只換音高與組合）。
+      // 一回合裡可能同時有很多聲音（衝刺、連殺、爆炸…），所以陪襯的這幾種都只用一個聲部、收得很快，不去擠擊殺聲。
+      // 穿過光門：一顆往上滑一個八度的正弦（D5 → D6）
+      warp: (t) => S2(t, [{ f0: hz("D5"), f: hz("D6"), gt: 0.04, v: 0.26, a: 2e-3, d: 0.08 }]),
+      // 燈籠爆炸：低的悶響＋一片往下掃的噪音；連爆越多越長
+      blast: (t, p) => {
+        const n = Math.max(1, Math.min(4, p && p.n || 1));
+        S2(t, [
+          { f0: 180, f: 55, gt: 0.07, v: 0.62, a: 2e-3, d: 0.16 + 0.04 * n },
+          { n: 1, ft: "lowpass", c0: 5e3, c: 500, ct: 0.14, v: 0.42, a: 2e-3, d: 0.14 + 0.04 * n }
+        ]);
+      },
+      // 裂牆碎掉：兩下乾的木頭聲（比走路低）
+      crack: (t) => wood(sfxBus, "sfx", t, hz("G3"), 0.55),
+      // 分裂：一顆往下滑的三角波（C5 → F4）
+      split: (t) => S2(t, [{ w: "triangle", f0: hz("C5"), f: hz("F4"), gt: 0.07, v: 0.26, a: 2e-3, d: 0.1 }]),
+      // 孵巢生出追兵：一顆往上滑的三角波（F3 → C4）
+      spawn: (t) => S2(t, [{ w: "triangle", f0: hz("F3"), f: hz("C4"), gt: 0.09, v: 0.34, a: 4e-3, d: 0.12 }]),
+      // 衝鋒：比主角的衝刺低、粗的掃頻噪音
+      rush: (t) => S2(t, [{ n: 1, ft: "bandpass", c0: 300, c: 1400, ct: 0.16, q: 0.9, v: 0.5, a: 0.02, d: 0.18 }]),
+      // 後座：一下低的木頭聲
+      recoil: (t) => wood(sfxBus, "sfx", t, hz("D3"), 0.55),
+      // 薄膜擋下：一顆乾淨的高音（E6），沒有受傷的低音
+      film: (t) => S2(t, [{ w: "triangle", f: hz("E6"), v: 0.3, a: 1e-3, d: 0.12 }]),
+      // 回響：撿碎片那兩顆音的倒影（D6 → A5）
+      echo: (t) => S2(t, [{ f0: hz("D6"), f: hz("A5"), gt: 0.05, v: 0.2, a: 2e-3, d: 0.09 }]),
+      // 清完一層（進入選上光）：翻紙＋D5 A5 兩顆，留著不解決，等選完才接過層的三顆。一個聲部。
+      clear: (t) => S2(t, [
+        { n: 1, ft: "bandpass", c0: 2600, c: 900, ct: 0.12, q: 0.9, v: 0.2, a: 4e-3, d: 0.12 },
+        { w: "triangle", f: hz("D5"), v: 0.3, a: 2e-3, d: 0.16 },
+        { at: 0.08, w: "triangle", f: hz("A5"), v: 0.3, a: 2e-3, d: 0.22 }
+      ]),
+      // 選了上光：F5 A5 兩顆。一個聲部。
+      boon: (t) => S2(t, [{ w: "triangle", f: hz("F5"), v: 0.26, a: 2e-3, d: 0.1 }, { at: 0.06, w: "triangle", f: hz("A5"), v: 0.26, a: 2e-3, d: 0.16 }]),
       // 過層：翻紙的噪音＋D5 A5 D6
       floor: (t) => {
         S2(t, [{ n: 1, ft: "bandpass", c0: 2600, c: 900, ct: 0.12, q: 0.9, v: 0.2, a: 4e-3, d: 0.12 }]);
@@ -3439,6 +4939,8 @@
   var soundBtn = document.getElementById("soundbtn");
   var waitBtn = document.getElementById("waitbtn");
   var restartBtn = document.getElementById("restartbtn");
+  var boonBtns = [0, 1, 2].map((i) => document.getElementById("boon" + i));
+  var endlessBtn = document.getElementById("endlessbtn");
   var safeEl = document.getElementById("safe");
   var statusEl = document.getElementById("status");
   var messageEl = document.getElementById("message");
@@ -3454,6 +4956,9 @@
   var hoverCell = null;
   var notice = "";
   var helpOpen = false;
+  var helpPg = 1;
+  var cursor = -1;
+  var lastDrawn = null;
   var anim = null;
   var queue = [];
   var QUEUE_MAX = 2;
@@ -3476,6 +4981,23 @@
   if (params.get("pmode") === "2") urlRules.prismMode = 2;
   if (params.has("tidestop")) urlRules.tideStop = params.get("tidestop") !== "0";
   if (/^[0-3]$/.test(params.get("extra") || "")) urlRules.extra = Number(params.get("extra"));
+  if (params.has("legacy")) urlRules.content = false;
+  if (urlRules.content === false && urlRules.extra === void 0) urlRules.extra = 1;
+  var best = { score: 0, floor: 0 };
+  var record = { score: 0, floor: 0 };
+  try {
+    const b = JSON.parse(localStorage.getItem("zheguang.best") || "{}");
+    best = { score: Number(b.score) || 0, floor: Number(b.floor) || 0 };
+  } catch (e) {
+  }
+  function noteBest() {
+    if (!state.content || state.score <= best.score && state.floor <= best.floor) return;
+    best = { score: Math.max(best.score, state.score), floor: Math.max(best.floor, state.floor) };
+    try {
+      localStorage.setItem("zheguang.best", JSON.stringify(best));
+    } catch (e) {
+    }
+  }
   var chainDash = (a) => state.chaining && typeof a === "string" && a.length === 1 && DIRS[a] ? "S" + a : a;
   var RESTART_GUARD_MS = 450;
   var CONFIRM_MS = 2500;
@@ -3506,26 +5028,28 @@
   }
   function killingDir() {
     if (state.energy <= 0 && !state.chaining) return null;
-    let best = null, bestN = 0;
+    let best2 = null, bestN = 0;
     for (const k of DIR_KEYS) {
       const n = dashPath(state, k).kills.length;
       if (n > bestN) {
-        best = k;
+        best2 = k;
         bestN = n;
       }
     }
-    return best;
+    return best2;
   }
   function messageText() {
+    if (state.status === "choosing") return touchMode ? "\u9EDE\u4E00\u500B\u4E0A\u5149\u5E36\u9032\u4E0B\u4E00\u5C64" : "\u6309 1 2 3 \u9078\u4E00\u500B\u4E0A\u5149\uFF1B\u6216\u7528\u65B9\u5411\u9375\u79FB\u52D5\u3001Enter \u78BA\u8A8D";
     if (state.status !== "playing") return "";
     if (aim && aim.mode === "drag") {
       if (!aim.dir) return "\u653E\u958B\u53D6\u6D88";
       if (isLegal(state, "S" + aim.dir)) return "\u653E\u958B\u5C31\u885D\u523A\u3000\u62D6\u56DE\u81EA\u5DF1\u53D6\u6D88";
       return state.energy === 0 && !state.chaining ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB";
     }
-    if (aim && aim.mode === "armed") return "\u518D\u9EDE\u4E00\u6B21\u540C\u65B9\u5411\u5C31\u885D\u523A\u3000\u9EDE\u5225\u8655\u53D6\u6D88";
+    if (aim && aim.mode === "armed") return aim.key ? "Enter \u885D\u51FA\u53BB\u3000Q \u63DB\u65B9\u5411" : "\u518D\u9EDE\u4E00\u6B21\u540C\u65B9\u5411\u5C31\u885D\u523A\u3000\u9EDE\u5225\u8655\u53D6\u6D88";
     if (notice) return notice;
     if (state.chaining) return CHAIN_HINT();
+    if (state.content && state.turn === 0 && record.score > 0) return `\u6700\u9AD8\u5206 ${record.score}\u3000\u6700\u6DF1\u7B2C ${record.floor} \u5C64`;
     if (!seen.dash && killingDir()) return touchMode ? "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1A\u5F9E\u81EA\u5DF1\u5F80\u6575\u4EBA\u62D6\u66F3\uFF0C\u653E\u958B\u5C31\u8CAB\u7A7F" : "\u6392\u6210\u4E00\u7DDA\u4E86\uFF1AShift\uFF0B\u65B9\u5411\uFF0C\u4E00\u8DEF\u8CAB\u7A7F\u904E\u53BB";
     if (!seen.dash && state.turn < 3) return "\u8D70\u5230\u548C\u6575\u4EBA\u540C\u4E00\u76F4\u7DDA\u4E0A\uFF0C\u518D\u885D\u523A\u8CAB\u7A7F\u7260";
     if (!seen.charge && state.energy === 0 && state.shards.length === 0) return touchMode ? "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149" : "\u80FD\u91CF\u7A7A\u4E86\uFF1A\u7A7A\u767D\u9375\u84C4\u5149";
@@ -3534,9 +5058,50 @@
     return turnText(state);
   }
   var CHAIN_HINT = () => touchMode ? "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u9EDE\u300C\u7D50\u675F\u300D\u6216\u9EDE\u81EA\u5DF1\u7D50\u675F" : "\u9023\u9396\uFF1A\u53EF\u518D\u885D\u4E00\u6B21\uFF0C\u7B49\u5F85\u9375\u7D50\u675F";
-  var viewOpts = () => ({ time: noIdle() ? 0 : idleTime, ease: Math.min(1, (idleTime - idleSince) / 0.4), previewDir: previewDir(), message: messageText(), help: helpOpen });
-  var uiOpts = () => ({ sound: audio.settings(), prism: state.prismMax > 0 ? state.prismMode : 0, tideStop: state.tideStop, touch: touchMode, charge: state.status === "playing" && state.energy === 0 && !state.chaining, chain: state.status === "playing" && state.chaining, confirm: performance.now() < confirmUntil, pressed });
-  var render2 = (v, cells) => render(v, uiOpts(), cells);
+  var viewOpts = () => ({ time: noIdle() ? 0 : idleTime, ease: Math.min(1, (idleTime - idleSince) / 0.4), previewDir: previewDir(), message: messageText(), help: helpOpen ? helpPg : false, cursor });
+  var uiOpts = () => ({
+    sound: audio.settings(),
+    prism: state.prismMax > 0 ? state.prismMode : 0,
+    tideStop: state.tideStop,
+    touch: touchMode,
+    charge: state.status === "playing" && state.energy === 0 && !state.chaining,
+    chain: state.status === "playing" && state.chaining,
+    confirm: performance.now() < confirmUntil,
+    pressed,
+    content: state.content,
+    best: state.content ? { score: record.score, floor: record.floor, fresh: state.score > record.score && record.score > 0 } : null
+  });
+  var render2 = (v, cells) => {
+    lastDrawn = v;
+    const n = render(v, uiOpts(), cells);
+    syncOverlay();
+    return n;
+  };
+  var overlayKey = "";
+  function syncOverlay() {
+    const o = overlayRects(), key = state.status + JSON.stringify(o);
+    if (key === overlayKey) return;
+    overlayKey = key;
+    const fit = layoutFit;
+    const put = (el, r) => {
+      if (!r) {
+        el.style.display = "none";
+        return;
+      }
+      el.style.display = "block";
+      el.style.left = r.x * fit + "px";
+      el.style.top = r.y * fit + "px";
+      el.style.width = r.w * fit + "px";
+      el.style.height = Math.max(MIN_TAP, r.h * fit) + "px";
+    };
+    const choosing = state.status === "choosing", canEndless = state.status === "won";
+    boonBtns.forEach((el, i) => {
+      put(el, choosing && o.boons && o.boons[i] ? o.boons[i] : null);
+      if (o.boons && o.boons[i] && state.offer) el.setAttribute("aria-label", `\u4E0A\u5149 ${i + 1}\uFF1A${BOON[state.offer[i]].name}\uFF0C${BOON[state.offer[i]].desc}`);
+    });
+    put(endlessBtn, canEndless ? o.endless : null);
+  }
+  var layoutFit = 1;
   function begin(a, now) {
     anim = a;
     anim.t = 0;
@@ -3642,6 +5207,8 @@
     canvas2.style.height = vh + "px";
     const l = layoutFor(vw, vh, { insets: insets(), touch: touchMode });
     setLayout(l, l.fit * Math.min(2, window.devicePixelRatio || 1));
+    layoutFit = l.fit;
+    overlayKey = "";
     lastScene = "";
     const put = (el, r, min) => {
       if (!r) {
@@ -3690,6 +5257,8 @@
   }
   function start(seed, rules, intro) {
     state = newGame(seed, rules || urlRules);
+    record = { score: best.score, floor: best.floor };
+    cursor = -1;
     sceneSeq++;
     notice = "";
     queue.length = 0;
@@ -3706,13 +5275,14 @@
     invalidate();
   }
   function act(action, direct) {
-    if (state.status !== "playing") return false;
+    const menu = typeof action === "string" && (action[0] === "P" || action === "E");
+    if (menu ? !isLegal(state, action) : state.status !== "playing") return false;
     aim = null;
     action = chainDash(action);
     const next = step(state, action);
     if (next === state) {
       const dash = typeof action === "string" && action[0] === "S";
-      const stuck = state.tideStop ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u3001\u76FE\u6216\u6697\u6F6E\uFF09" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09";
+      const stuck = state.tideStop ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u3001\u76FE\u6216\u6697\u6F6E\uFF09" : state.content ? "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u3001\u76FE\uFF0C\u6216\u93E1\u5F8C\u9762\u6C92\u6709\u8DEF\uFF09" : "\u9019\u500B\u65B9\u5411\u885D\u4E0D\u51FA\u53BB\uFF08\u7DCA\u8CBC\u7246\u3001\u908A\u754C\u6216\u76FE\uFF09";
       notice = state.chaining && dash ? stuck + (touchMode ? "\uFF1A\u63DB\u500B\u65B9\u5411\uFF0C\u6216\u9EDE\u300C\u7D50\u675F\u300D" : "\uFF1A\u63DB\u500B\u65B9\u5411\uFF0C\u6216\u7B49\u5F85\u9375\u7D50\u675F") : dash && state.energy === 0 ? touchMode ? "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u9EDE\u81EA\u5DF1\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : "\u80FD\u91CF 0\uFF0C\u4E0D\u80FD\u885D\u523A\uFF1A\u7A7A\u767D\u9375\u84C4\u5149\uFF0C\u6216\u53BB\u64BF\u788E\u7247" : dash ? stuck : "\u90A3\u4E00\u683C\u8D70\u4E0D\u904E\u53BB";
       audio.play("deny");
       syncText();
@@ -3721,17 +5291,22 @@
     }
     const prev = state;
     state = next;
+    syncOverlay();
     sceneSeq++;
     notice = "";
     confirmUntil = 0;
-    if (next.status !== "playing") endedAt = performance.now();
+    cursor = -1;
+    noteBest();
+    const ended = next.status === "won" || next.status === "lost";
+    if (ended) endedAt = performance.now();
+    if (action === "E") audio.gameStart();
     const ev = next.log[next.log.length - 1].events;
     if (ev.some((e) => e.type === "kill")) markSeen("dash");
     if (ev.some((e) => e.type === "charge")) markSeen("charge");
     const ta = reduced() ? reducedAnim(prev, next, action) : turnAnim(prev, next, action);
     ta.cont = prev.chaining;
     audio.setTension(tension(next));
-    if (next.status !== "playing") audio.gameEnd();
+    if (ended) audio.gameEnd();
     if (still) {
       audio.turn(ta.cues, ta.cont);
       anim = null;
@@ -3744,11 +5319,75 @@
   function toggleHelp(open) {
     const was = helpOpen;
     helpOpen = open === void 0 ? !helpOpen : open;
+    if (helpOpen && !was) helpPg = 1;
     if (helpOpen !== was) audio.play("ui");
     aim = null;
     invalidate();
   }
+  function helpNav(d) {
+    if (!helpOpen || !state.content) return false;
+    const to = d === 0 ? 3 - helpPg : Math.max(1, Math.min(2, helpPg + d));
+    if (to !== helpPg) {
+      helpPg = to;
+      audio.play("ui");
+      invalidate();
+    }
+    return true;
+  }
+  function peek() {
+    if (state.status !== "playing") return;
+    const dirs = ["U", "R", "D", "L"].filter((k) => isLegal(state, "S" + k));
+    if (!dirs.length) {
+      notice = state.energy <= 0 && !state.chaining ? "\u80FD\u91CF\u4E0D\u8DB3\uFF0C\u4E0D\u80FD\u885D\u523A" : "\u56DB\u500B\u65B9\u5411\u90FD\u885D\u4E0D\u51FA\u53BB";
+      aim = null;
+      audio.play("deny");
+      invalidate();
+      return;
+    }
+    const cur2 = aim && aim.mode === "armed" ? dirs.indexOf(aim.dir) : -1;
+    aim = { mode: "armed", dir: dirs[(cur2 + 1) % dirs.length], key: true };
+    audio.play("ui");
+    invalidate();
+  }
+  function menuKey(code) {
+    if (state.status === "won") {
+      if (code === "KeyE" && isLegal(state, "E")) {
+        act("E");
+        return true;
+      }
+      return false;
+    }
+    if (state.status !== "choosing") return false;
+    const n = state.offer.length;
+    const digit = /^(Digit|Numpad)[1-3]$/.test(code) ? Number(code.slice(-1)) - 1 : -1;
+    if (digit >= 0) {
+      if (digit < n) act("P" + digit);
+      return true;
+    }
+    if (code === "ArrowUp" || code === "ArrowLeft" || code === "KeyW" || code === "KeyA") {
+      cursor = cursor <= 0 ? n - 1 : cursor - 1;
+      audio.play("ui");
+      invalidate();
+      return true;
+    }
+    if (code === "ArrowDown" || code === "ArrowRight" || code === "KeyS" || code === "KeyD") {
+      cursor = cursor < 0 || cursor >= n - 1 ? 0 : cursor + 1;
+      audio.play("ui");
+      invalidate();
+      return true;
+    }
+    if (code === "Enter" || code === "NumpadEnter" || code === "Space") {
+      if (cursor >= 0) act("P" + cursor);
+      else {
+        cursor = 0;
+        invalidate();
+      }
+      return true;
+    }
+    return false;
+  }
   function tapRestart() {
+    if (state.status !== "won" && state.status !== "lost") return false;
     if (performance.now() - endedAt < RESTART_GUARD_MS) return false;
     start(freshSeed(), void 0, true);
     audio.play("ui");
@@ -3780,6 +5419,9 @@
     },
     help: toggleHelp,
     helpOpen: () => helpOpen,
+    helpNav,
+    menuKey,
+    peek,
     aim: () => aim,
     setAim: (a) => {
       if (!a && !aim) return;
@@ -3812,6 +5454,22 @@
     if (helpOpen) toggleHelp(false);
     else if (state.status !== "playing") tapRestart(touchMode);
     else act("W");
+  });
+  boonBtns.forEach((el, i) => {
+    button(el, "boon" + i, () => {
+      if (helpOpen) toggleHelp(false);
+      else act("P" + i);
+    });
+    el.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType === "mouse" && cursor !== i) {
+        cursor = i;
+        invalidate();
+      }
+    });
+  });
+  button(endlessBtn, "endless", () => {
+    if (helpOpen) toggleHelp(false);
+    else if (performance.now() - endedAt >= RESTART_GUARD_MS) act("E");
   });
   button(restartBtn, "restart", () => {
     const now = performance.now();
@@ -3847,7 +5505,17 @@
     state: () => JSON.parse(JSON.stringify(state)),
     hash: () => hash(state),
     log: () => JSON.parse(JSON.stringify(state.log)),
-    legalActions: () => legalActions(state)
+    legalActions: () => legalActions(state),
+    // 測試用：直接換成給定的狀態（手排的局面）。不影響最高分紀錄以外的任何東西。
+    load: (st) => {
+      start(st.seed, null);
+      state = JSON.parse(JSON.stringify(st));
+      cursor = -1;
+      sceneSeq++;
+      lastScene = "";
+      invalidate();
+      return hash(state);
+    }
   };
   window.__view = {
     hold: (t) => {
@@ -3892,8 +5560,31 @@
     helpOpen: () => helpOpen,
     confirming: () => performance.now() < confirmUntil,
     aim: () => aim ? Object.assign({}, aim) : null,
-    previewDir: () => previewDir()
+    previewDir: () => previewDir(),
     // 目前畫面上的衝刺預覽朝哪個方向（沒有預覽為 null）
+    // 上一幀實際畫出來的東西（自動測試比對「預覽＝實際」用）：衝刺預覽的路徑與爆炸範圍、射線、衝鋒線、預告格、物件、敵人
+    drawn: () => {
+      const v = lastDrawn;
+      if (!v) return null;
+      const pv = v.preview;
+      return JSON.parse(JSON.stringify({
+        preview: pv ? { dir: pv.dir, cells: pv.cells, blast: pv.blast, lamps: pv.lamps, cracks: pv.cracks, bump: pv.bump, kills: pv.kills, segs: pv.segs.length } : null,
+        rays: v.rays.map((r) => r.cells),
+        charges: (v.charges || []).map((r) => r.cells),
+        threats: v.threats,
+        objs: v.objs || [],
+        trail: v.trail || [],
+        choose: v.choose || null,
+        banner: v.banner || null,
+        help: v.help || false,
+        enemies: v.enemies.map((e) => ({ type: e.type, x: e.x, y: e.y, cd: e.cd, tone: e.tone, marked: !!e.marked })),
+        hud: v.hud
+      }));
+    },
+    cursor: () => cursor,
+    helpPage: () => helpOpen ? helpPg : 0,
+    best: () => ({ best: Object.assign({}, best), record: Object.assign({}, record) }),
+    overlay: () => overlayRects()
   };
   var param = params.get("seed");
   place();
