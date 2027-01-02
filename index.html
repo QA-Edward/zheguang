@@ -124,22 +124,23 @@
   var BOONS = [
     { id: "paper", name: "\u539A\u7D19", desc: "\u751F\u547D\u4E0A\u9650 +1\uFF0C\u4E26\u56DE 1 \u9EDE", max: 2 },
     { id: "ink", name: "\u56DE\u58A8", desc: "\u56DE\u6EFF\u751F\u547D", max: 99, heal: true },
-    { id: "dense", name: "\u6FC3\u58A8", desc: "\u80FD\u91CF\u4E0A\u9650 +1", max: 2 },
-    { id: "store", name: "\u9577\u84C4", desc: "\u7B49\u5F85\u4E00\u5F8B\u80FD\u91CF +1", max: 1 },
+    { id: "dense", name: "\u6FC3\u58A8", desc: "\u80FD\u91CF\u4E0A\u9650 +1\uFF1B\u80FD\u91CF 3 \u4EE5\u4E0A\u885D\u523A\uFF0C\u6FFA\u6BBA\u843D\u9EDE\u56DB\u9130", max: 2 },
+    { id: "store", name: "\u9577\u84C4", desc: "\u7B49\u5F85\u4E00\u5F8B\u80FD\u91CF +1\uFF0C\u84C4\u5149\u7684\u56DE\u5408\u6697\u6F6E\u4E0D\u524D\u9032", max: 1 },
     { id: "pierce", name: "\u7834\u76FE", desc: "\u885D\u523A\u53EF\u5F9E\u6B63\u9762\u7A7F\u6BBA\u76FE\u5175", max: 1 },
     { id: "trail", name: "\u9918\u5149", desc: "\u885D\u523A\u8DEF\u5F91\u7559\u5149\u75D5\u4E00\u56DE\u5408\uFF0C\u6575\u4EBA\u8E0F\u5165\u5373\u6B7B", max: 1 },
-    { id: "echo", name: "\u56DE\u97FF", desc: "\u4E00\u6B21\u885D\u523A\u6BBA 2 \u96BB\u4EE5\u4E0A\uFF0C\u9000\u56DE 1 \u80FD\u91CF", max: 1 },
+    { id: "echo", name: "\u56DE\u97FF", desc: "\u4E00\u6B21\u885D\u523A\u6BBA 2 \u96BB\u4EE5\u4E0A\uFF1A\u9000 1 \u80FD\u91CF\uFF0C\u6697\u6F6E\u9000 1 \u56DE\u5408", max: 1 },
     { id: "film", name: "\u8584\u819C", desc: "\u6BCF\u5C64\u7B2C\u4E00\u6B21\u53D7\u50B7\u7121\u6548", max: 1 },
-    { id: "ebb", name: "\u7DE9\u6F6E", desc: "\u6697\u6F6E\u665A 1 \u56DE\u5408\u958B\u59CB\uFF0C\u6BCF\u5708\u518D\u6162 1 \u56DE\u5408", max: 1 },
-    { id: "flame", name: "\u70C8\u7130", desc: "\u71C8\u7C60\u7206\u70B8\u7BC4\u570D\u8B8A 3\xD73", max: 1 },
-    { id: "magnet", name: "\u78C1\u77F3", desc: "\u885D\u523A\u505C\u4E0B\u6642\u5438\u5165\u9130\u683C\u788E\u7247", max: 1 },
-    { id: "recoil", name: "\u5F8C\u5EA7", desc: "\u885D\u523A\u505C\u4E0B\u6642\u9707\u9000\u9130\u683C\u6575\u4EBA\u4E26\u4F7F\u5176\u6688 1 \u56DE\u5408", max: 1 }
+    { id: "ebb", name: "\u7DE9\u6F6E", desc: "\u6697\u6F6E\u6BCF\u5708\u6162 1 \u56DE\u5408", max: 1 },
+    { id: "flame", name: "\u70C8\u7130", desc: "\u71C8\u7C60\u7206\u70B8\u7BC4\u570D\u8B8A 3\xD73\uFF0C\u6BCF\u5C64\u591A 1 \u500B\u71C8\u7C60", max: 1 },
+    { id: "magnet", name: "\u78C1\u77F3", desc: "\u885D\u523A\u505C\u4E0B\u6642\u5438\u5165\u5468\u570D 8 \u683C\u788E\u7247\uFF0C\u5438\u5230\u5C31\u80FD\u9023\u9396", max: 1 },
+    { id: "recoil", name: "\u5F8C\u5EA7", desc: "\u885D\u523A\u505C\u4E0B\u6642\u9707\u9000\u9130\u683C\u6575\u4EBA\u4E26\u6688 1 \u56DE\u5408\uFF0C\u9000\u4E0D\u4E86\u7684\u5373\u6B7B", max: 1 }
   ];
   var BOON = Object.fromEntries(BOONS.map((b) => [b.id, b]));
   var COST = { C: 1, d: 0.5, T: 2, S: 2, G: 2, D: 2, N: 3 };
   var NEST_CD = 4;
   var NEST_ODDS = [50, 90];
   var ENEMY_CAP = 12;
+  var tideStartPush = (floor) => floor <= 3 ? 4 - floor : floor >= 8 ? -1 : 0;
   var MIRROR_CAP = 8;
 
   // src/sim/state.js
@@ -148,6 +149,7 @@
   var FLOORS = 5;
   var MAX_HP = 3;
   var MAX_ENERGY = 3;
+  var INK_SPLASH = 3;
   var MIN_SPAWN_DIST = 3;
   var DIRS = { U: [0, -1], R: [1, 0], D: [0, 1], L: [-1, 0] };
   var DIR_KEYS = ["U", "R", "D", "L"];
@@ -170,7 +172,8 @@
   var zoneOf = (floor) => floor <= 4 ? 1 : floor <= 8 ? 2 : 3;
   var zoneName = (s) => ZONES[(s.zone || zoneOf(s.floor)) - 1].name;
   var VARIANTS = ["A", "B", "C"];
-  var DEFAULT_RULES = { variant: "B", t0: 7, k: 5, shields: 2, facing: "last", chain: true, tideFull: true, extra: 0, tideStop: false, prismMax: 0, prismMode: 1, content: true };
+  var OLD_TIDE_RULES = { freeze: false, t0: 7, k: 5 };
+  var DEFAULT_RULES = { variant: "B", t0: 3, k: 2, shields: 2, facing: "last", chain: true, tideFull: true, extra: 0, tideStop: false, prismMax: 0, prismMode: 1, content: true, freeze: true };
   var PRISM_LIMIT = 6;
   var PRISM_TURN_CAP = 8;
   var DEFAULT_VARIANT = DEFAULT_RULES.variant;
@@ -182,19 +185,22 @@
   var isDark = (s, x, y) => ring(x, y) < s.dark;
   function tideCountdown(s) {
     if (s.t0 <= 0 || s.dark >= maxDark(s)) return null;
-    return Math.max(1, s.t0 + s.k * s.dark - s.floorTurn);
+    return Math.max(1, s.t0 + s.k * s.dark + (s.tidePush || 0) - s.floorTurn);
   }
   var willDarken = (s, x, y) => tideCountdown(s) === 1 && ring(x, y) === s.dark;
   function newGame(seed, opts) {
     const o = Object.assign({}, DEFAULT_RULES, opts || {});
     const int = (v, d) => Number.isInteger(v) && v >= 0 ? v : d;
     const content = o.content !== false && !(o.prismMax > 0) && o.tideStop !== true;
+    const raw = opts || {}, frozen = content && o.freeze === true;
     const s = {
       seed: seed >>> 0,
       rng: { s: seed >>> 0 },
       variant: VARIANTS.includes(o.variant) ? o.variant : DEFAULT_RULES.variant,
-      t0: int(o.t0, DEFAULT_RULES.t0),
-      k: Math.max(1, int(o.k, DEFAULT_RULES.k)),
+      // 沒指定 t0／k 時：凍潮用新的預設（3／2）；凍潮沒開（舊規則、?prism、?tidestop、?legacy、freeze:false）用原本的 7／5，
+      // 這樣舊規則的局和改版前一模一樣（3／2 是配著「有擊殺就不倒數」調的，單獨用會太緊）。
+      t0: int(raw.t0, frozen ? DEFAULT_RULES.t0 : OLD_TIDE_RULES.t0),
+      k: Math.max(1, int(raw.k, frozen ? DEFAULT_RULES.k : OLD_TIDE_RULES.k)),
       shields: int(o.shields, DEFAULT_RULES.shields),
       facing: o.facing === "intent" ? "intent" : "last",
       chain: o.chain === true,
@@ -207,6 +213,14 @@
       // 折射點，由舊到新：{ x, y, d }
       content,
       // v0.5 內容擴充
+      freeze: frozen,
+      // 凍潮：有擊殺的回合暗潮不前進（v0.5b 預設；false = v0.5 原本的固定時刻表，對照用）
+      tidePush: 0,
+      // 這一層暗潮被往後推了幾回合（凍潮、回響、各區的起步修正）；換層重算
+      killMark: 0,
+      // 這一回合開始時的擊殺數（判斷這一回合有沒有擊殺，連鎖的各段共用）
+      hold: false,
+      // 這一回合有沒有「擊殺以外」的凍潮原因（長蓄的蓄光）
       floors: content ? FLOORS_V5 : FLOORS,
       // 通關層數
       endless: false,
@@ -393,6 +407,7 @@
         if (lit === -1 || out[i] < out[lit]) lit = i;
       }
       if (lit !== -1) return { k: "move", ...firstStep(out, lit) };
+      if (s.dark < maxDark(s)) return { k: "none" };
     }
     const k = lineToPlayer(s, e.x, e.y);
     if (k) {
@@ -621,12 +636,34 @@
     const plan = blastPlan(s, r.hit);
     const blastKills = plan.victims.filter((e) => !r.pathKills.includes(e));
     const cracks = plan.cracks.filter((c) => !r.bump || c[0] !== r.bump[0] || c[1] !== r.bump[1]);
+    const crush = [], splash = [];
+    const end = r.cells.length ? r.cells[r.cells.length - 1] : [s.px, s.py];
+    if (hasBoon(s, "dense") && s.energy >= INK_SPLASH) {
+      for (const k of DIR_KEYS) {
+        const e = enemyAt(s, end[0] + DIRS[k][0], end[1] + DIRS[k][1]);
+        if (e && !r.pathKills.includes(e) && !blastKills.includes(e)) splash.push(e);
+      }
+    }
+    if (hasBoon(s, "recoil")) {
+      const gone = (x, y) => plan.lamps.some((c) => c[0] === x && c[1] === y) || plan.cracks.some((c) => c[0] === x && c[1] === y) || !!r.bump && r.bump[0] === x && r.bump[1] === y;
+      for (const k of DIR_KEYS) {
+        const ex = end[0] + DIRS[k][0], ey = end[1] + DIRS[k][1];
+        const e = enemyAt(s, ex, ey);
+        if (!e || e.type === "N" || r.pathKills.includes(e) || blastKills.includes(e) || splash.includes(e)) continue;
+        const tx = ex + DIRS[k][0], ty2 = ey + DIRS[k][1];
+        const o = inBounds(tx, ty2) ? enemyAt(s, tx, ty2) : null;
+        const body2 = !!o && !r.pathKills.includes(o) && !blastKills.includes(o) && !splash.includes(o);
+        if (!inBounds(tx, ty2) || isWall(s, tx, ty2) || objAt(s, tx, ty2) && objAt(s, tx, ty2) !== "G" && !gone(tx, ty2) || body2) crush.push(e);
+      }
+    }
     return {
       cells: r.cells,
       dirs: r.dirs,
-      kills: r.pathKills.concat(blastKills),
+      kills: r.pathKills.concat(blastKills, splash, crush),
       pathKills: r.pathKills,
       blastKills,
+      splash,
+      crush,
       turns: r.turns,
       blocked: r.blocked,
       tide: false,
@@ -737,6 +774,7 @@
       for (let i = 0; i < lamps && plan.length < 5; i++) plan.push("L");
       if (plan.length < 5 && rngInt(r, 2)) plan.push("K");
     }
+    if (hasBoon(s, "flame") && f >= 2 && plan.length < 5) plan.push("L");
     return plan;
   }
   function composeEnemies(s) {
@@ -810,6 +848,9 @@
     s.prisms = [];
     s.trail = [];
     s.filmUsed = false;
+    s.tidePush = s.freeze ? tideStartPush(s.floor) : 0;
+    s.hold = false;
+    s.killMark = s.kills;
     s.dark = 0;
     s.floorTurn = 0;
     const firstId = s.nextId;
@@ -871,6 +912,10 @@
       walls: s.walls,
       // 同一層內不變；換層時 genFloor 會換新陣列
       content: s.content,
+      freeze: s.freeze,
+      killMark: s.killMark,
+      hold: s.hold,
+      tidePush: s.tidePush,
       floors: s.floors,
       endless: s.endless,
       zone: s.zone,
@@ -1032,10 +1077,7 @@
       }
       if (id === "ink") s.hp = s.maxHp;
       if (id === "dense") s.maxEnergy++;
-      if (id === "ebb") {
-        s.t0 += 1;
-        s.k += 1;
-      }
+      if (id === "ebb" && s.t0 > 0) s.k += 1;
       s.offer = null;
       s.status = "playing";
       s.floor++;
@@ -1076,11 +1118,11 @@
       s.score += 10;
       if (e.type !== "d") addShard(e.x, e.y);
       if (e.type === "D") {
-        const spots = [];
-        if (free(e.x, e.y)) spots.push([e.x, e.y]);
+        const spots = [], room = Math.min(2, ENEMY_CAP - s.enemies.length);
+        if (room > 0 && free(e.x, e.y)) spots.push([e.x, e.y]);
         for (const k of DIR_KEYS) {
           const c = [e.x + DIRS[k][0], e.y + DIRS[k][1]];
-          if (spots.length < 2 && free(c[0], c[1])) spots.push(c);
+          if (spots.length < room && free(c[0], c[1])) spots.push(c);
         }
         for (const c of spots) s.enemies.push({ id: s.nextId++, type: "d", x: c[0], y: c[1], face: null, intent: { k: "wake" }, fresh: true });
         if (spots.length) events.push({ type: "split", x: e.x, y: e.y, cells: spots });
@@ -1099,7 +1141,11 @@
       if (plan.cells.some((c) => c[0] === s.px && c[1] === s.py)) hurt("B");
     };
     const cont = state2.chaining;
-    if (!cont) s.turn++;
+    if (!cont) {
+      s.turn++;
+      s.killMark = s.kills;
+      s.hold = false;
+    }
     entry.turn = s.turn;
     entry.seg = cont ? state2.chainSeg : 0;
     s.chaining = false;
@@ -1114,9 +1160,9 @@
       s.py += DIRS[action][1];
       touched.push([s.px, s.py]);
     } else if (action[0] === "S") {
+      const path = dashPath(state2, action[1]);
       if (!cont) s.energy--;
       s.chainSeg++;
-      const path = dashPath(s, action[1]);
       for (const c of path.cells) touched.push(c);
       for (const t of path.turns) events.push({ type: "mirror", x: t.x, y: t.y, from: t.from, dir: t.dir });
       if (path.warp) events.push({ type: "warp", from: path.warp.from, to: path.warp.to });
@@ -1142,20 +1188,18 @@
       const before = s.kills;
       for (const e of path.pathKills) kill(s.enemies.find((q) => q.id === e.id), "dash");
       for (const e of path.blastKills) kill(s.enemies.find((q) => q.id === e.id), "blast");
+      for (const e of path.splash) kill(s.enemies.find((q) => q.id === e.id), "splash");
       dashKills = s.kills - before;
-      if (dashKills >= 2) {
-        s.score += dashKills * dashKills * 10;
-        events.push({ type: "score", add: dashKills * dashKills * 10, why: "multi", n: dashKills });
-        if (hasBoon(s, "echo") && s.energy < s.maxEnergy) {
-          s.energy++;
-          events.push({ type: "echo", energy: s.energy });
-        }
-      }
       if (hasBoon(s, "recoil")) {
         for (const k of DIR_KEYS) {
           const e = enemyAt(s, s.px + DIRS[k][0], s.py + DIRS[k][1]);
           if (!e) continue;
           const from = [e.x, e.y], tx = e.x + DIRS[k][0], ty2 = e.y + DIRS[k][1];
+          if (path.crush.some((q) => q.id === e.id)) {
+            events.push({ type: "recoil", id: e.id, from, to: from, crush: true });
+            kill(e, "crush");
+            continue;
+          }
           if (e.type !== "N" && free(tx, ty2)) {
             e.x = tx;
             e.y = ty2;
@@ -1164,16 +1208,27 @@
           e.intent = { k: "stun" };
           events.push({ type: "recoil", id: e.id, from, to: [e.x, e.y] });
         }
+        dashKills = s.kills - before;
+      }
+      if (dashKills >= 2) {
+        s.score += dashKills * dashKills * 10;
+        events.push({ type: "score", add: dashKills * dashKills * 10, why: "multi", n: dashKills });
+        if (hasBoon(s, "echo")) {
+          s.energy = Math.min(s.maxEnergy, s.energy + 1);
+          if (s.freeze) s.tidePush++;
+          events.push({ type: "echo", energy: s.energy });
+        }
       }
       if (hasBoon(s, "trail")) {
         const t = s.trail.slice();
-        for (const c of [[state2.px, state2.py]].concat(path.cells.slice(0, -1))) if (!(c[0] === s.px && c[1] === s.py) && !t.some((q) => q[0] === c[0] && q[1] === c[1])) t.push([c[0], c[1]]);
+        for (const c of path.cells.slice(0, -1)) if (!isMirror(objAt(s, c[0], c[1])) && !(c[0] === s.px && c[1] === s.py) && !t.some((q) => q[0] === c[0] && q[1] === c[1])) t.push([c[0], c[1]]);
         s.trail = t;
       }
     } else if (action === "W") {
       const can = s.energy < s.maxEnergy && (hasBoon(s, "store") || s.variant === "B" && s.energy === 0 || s.variant === "C");
       if (can) {
         s.energy++;
+        if (s.freeze && hasBoon(s, "store")) s.hold = true;
         events.push({ type: "charge", energy: s.energy });
       }
     }
@@ -1190,9 +1245,10 @@
     if (endCell && hasBoon(s, "magnet")) {
       const keep = [];
       for (const c of s.shards) {
-        if (Math.abs(c.x - s.px) + Math.abs(c.y - s.py) === 1) {
+        if (Math.max(Math.abs(c.x - s.px), Math.abs(c.y - s.py)) === 1) {
           s.energy = Math.min(s.maxEnergy, s.energy + 1);
           events.push({ type: "shard", x: c.x, y: c.y, energy: s.energy, magnet: true });
+          picked++;
         } else keep.push(c);
       }
       s.shards = keep;
@@ -1316,7 +1372,11 @@
     }
     if (s.status === "playing") {
       s.floorTurn++;
-      if (s.t0 > 0 && s.dark < maxDark(s) && s.floorTurn >= s.t0 + s.k * s.dark) {
+      if (s.freeze && (s.kills > s.killMark || s.hold)) {
+        s.tidePush++;
+        events.push({ type: "hold" });
+      }
+      if (s.t0 > 0 && s.dark < maxDark(s) && s.floorTurn >= s.t0 + s.k * s.dark + s.tidePush) {
         s.dark++;
         events.push({ type: "tide", dark: s.dark });
       }
@@ -1386,7 +1446,11 @@
       s.score,
       s.kills,
       s.filmUsed ? 1 : 0,
-      s.trail.map((c) => c[0] + "," + c[1]).join(";")
+      s.trail.map((c) => c[0] + "," + c[1]).join(";"),
+      s.freeze ? 1 : 0,
+      s.tidePush,
+      s.killMark,
+      s.hold ? 1 : 0
     ].join(",");
   }
   function hash(s) {
@@ -3061,6 +3125,7 @@
   ];
   var HELP_PRISM = ["Z", "\u5149\u75D5\uFF1A\u885D\u523A\u6703\u5728\u8D77\u9EDE\u7559\u4E0B\u7BAD\u982D\uFF1B\u4E4B\u5F8C\u885D\u523A\u6A6B\u8D8A\u5B83\uFF0C\u5C31\u8F49\u5411\u7BAD\u982D\u65B9\u5411"];
   var HELP_PRISM2 = ["Z", "\u5149\u75D5\uFF1A\u885D\u523A\u5728\u8D77\u9EDE\u7559\u4E0B\u7BAD\u982D\uFF1B\u6A6B\u8D8A\u5B83\u8F49\u5411\u7BAD\u982D\u65B9\u5411\uFF0C\u9806\u8457\u6216\u9006\u8457\u885D\u9032\u53BB\u6703\u505C\u4E0B"];
+  var HELP_FREEZE = "\u6697\u6F6E\uFF1A\u6709\u64CA\u6BBA\u7684\u56DE\u5408\u4E0D\u5012\u6578\uFF1B\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u4E0B\u4E00\u56DE\u5408\u6C89\u6C92\uFF0C\u7AD9\u4E0A\u53BB\u6BCF\u56DE\u5408 \u22121";
   var HELP_TIDESTOP = "\u6697\u6F6E\uFF1A\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u4E0B\u4E00\u56DE\u5408\u6C89\u6C92\uFF1B\u7AD9\u4E0A\u53BB\u6BCF\u56DE\u5408 \u22121\uFF1B\u885D\u523A\u5230\u6C89\u6C92\u7684\u683C\u5B50\u524D\u6703\u505C\u4E0B";
   var HELP_ROWS2 = [
     ["oK", "\u88C2\u7246\uFF1A\u64CB\u8DEF\uFF1B\u885D\u523A\u649E\u4E0A\u53BB\u6703\u788E\uFF0C\u539F\u5730\u7559\u4E00\u7247\u788E\u7247"],
@@ -3148,6 +3213,7 @@
       const kx = p2 ? 4 : Math.max(...keys.map((k) => measure(k[0], font(lp)))) + 12;
       const rows = (p2 ? HELP_ROWS2 : HELP_ROWS.concat(ui.prism ? [ui.prism === 2 ? HELP_PRISM2 : HELP_PRISM] : [])).map(([kind, line]) => {
         if (kind === "D" && ui.tideStop) line = HELP_TIDESTOP;
+        else if (kind === "D" && ui.freeze) line = HELP_FREEZE;
         const ls = wrap(line, hp, BOARD - 92 - 8);
         return { kind, ls, h: Math.max(44 * Math.min(1, sc2 * T), ls.length * lh) };
       });
@@ -3319,7 +3385,7 @@
         else P.ink(frame2, "c", 0.25, "evenodd");
       }
       if (!h.tideFull) P.ink(rect(gx + 14, gy + 14, 18, 18), "y", 0.5);
-      if (h.cd !== null) num(P, String(h.cd), gx + 60, gy + 3, 40, h.cd === 1 ? "r" : "rc");
+      if (h.cd !== null) num(P, String(h.cd), gx + 60, gy + 3, 40, h.cd === 1 ? "r" : h.held ? "c" : "rc");
     }
     if (L2.help) {
       num(P, "?", L2.help.xr - 28, L2.help.y + 14, 40, "c");
@@ -3340,7 +3406,7 @@
     if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
-  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false, content: false, best: null };
+  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false, freeze: false, content: false, best: null };
   var DIRTY_PAD = 12;
   var DIRTY_MAX = 24;
   function render(v, ui, cells) {
@@ -3388,6 +3454,7 @@
     if (s.t0 <= 0) return "";
     const cd = tideCountdown(s);
     if (cd === null) return s.tideFull ? "\u6697\u6F6E\uFF1A\u5168\u6697\uFF0C\u6BCF\u56DE\u5408 \u22121" : "\u6697\u6F6E\uFF1A\u53EA\u5269\u4E2D\u592E 3\xD73";
+    if (s.freeze) return cd === 1 ? "\u6697\u6F6E\uFF1A\u9019\u4E00\u56DE\u5408\u6C92\u6709\u64CA\u6BBA\uFF0C\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u5C31\u8B8A\u6697" : `\u6697\u6F6E\uFF1A\u518D ${cd} \u500B\u6C92\u6709\u64CA\u6BBA\u7684\u56DE\u5408\uFF0C${["\u6700\u5916\u5708", "\u7B2C\u4E8C\u5708", "\u7B2C\u4E09\u5708", "\u4E2D\u592E"][s.dark]}\u8B8A\u6697`;
     if (cd === 1) return "\u6697\u6F6E\uFF1A\u9019\u4E00\u56DE\u5408\u7D50\u675F\u6642\uFF0C\u6731\u6C34\u7D0B\u90A3\u4E00\u5708\u8B8A\u6697";
     return `\u6697\u6F6E\uFF1A\u518D ${cd} \u56DE\u5408\uFF0C${["\u6700\u5916\u5708", "\u7B2C\u4E8C\u5708", "\u7B2C\u4E09\u5708", "\u4E2D\u592E"][s.dark]}\u8B8A\u6697`;
   }
@@ -3409,13 +3476,14 @@
       if (e.type === "halt") parts.push("\u505C\u5728\u5149\u75D5\u4E0A");
       if (e.type === "recycle") parts.push(`\u56DE\u6536\u788E\u7247 +${e.gained}`);
       if (e.type === "tide") parts.push("\u6697\u6F6E\u5F80\u5167\u4E00\u5708");
+      if (e.type === "hold") parts.push("\u6697\u6F6E\u505C\u4F4F");
       if (e.type === "hurt") parts.push(e.by === "D" ? "\u7AD9\u5728\u6697\u6F6E\u88E1\uFF0C\u751F\u547D \u22121" : `${HIT[e.by]}\uFF0C\u751F\u547D \u22121`);
       if (e.type === "film") parts.push("\u8584\u819C\u64CB\u4E0B\u4E00\u6B21\u50B7\u5BB3");
       if (e.type === "blast") parts.push(e.lamps.length > 1 ? `\u71C8\u7C60\u9023\u7206 ${e.lamps.length} \u500B` : "\u71C8\u7C60\u7206\u70B8");
       if (e.type === "crack" && e.by === "dash") parts.push("\u649E\u788E\u88C2\u7246");
       if (e.type === "split") parts.push("\u5206\u88C2\u6210\u5C0F\u88C2\u7247");
       if (e.type === "spawn") parts.push("\u5B75\u5DE2\u751F\u51FA\u8FFD\u5175");
-      if (e.type === "echo") parts.push("\u56DE\u97FF +1");
+      if (e.type === "echo") parts.push(s.freeze ? "\u56DE\u97FF +1\uFF0C\u6697\u6F6E\u9000 1 \u56DE\u5408" : "\u56DE\u97FF +1");
       if (e.type === "score") parts.push(`${e.n} \u9023\u6BBA +${e.add} \u5206`);
       if (e.type === "clear") parts.push(`\u7B2C ${e.floor} \u5C64\u6E05\u5B8C`);
       if (e.type === "boon") parts.push(`\u4E0A\u5149\uFF1A${BOON[e.id].name}`);
@@ -3482,6 +3550,8 @@
     maxHp: s.maxHp,
     maxEnergy: s.maxEnergy,
     endless: s.endless,
+    held: !!s.freeze && s.status === "playing" && s.log.length > 0 && s.log[s.log.length - 1].events.some((e) => e.type === "hold"),
+    // 凍潮：上一回合暗潮沒前進（倒數數字改成青色）
     zone: s.content ? zoneName(s) : "",
     score: s.content ? s.score : void 0,
     boons: s.content ? s.boons : null
@@ -3764,8 +3834,8 @@
     const killed = kills.map((k) => {
       const e = k.id !== void 0 ? a.enemies.find((q) => q.id === k.id) : a.enemies.find((q) => q.x === k.x && q.y === k.y);
       if (!e) return null;
-      const t = k.late ? (k.via === "ray" ? tFire + 0.03 : k.via === "blast" ? blastT(true) + 0.02 : TE + TIME.enemyMove * 0.85) + 0.035 * nthLate++ : k.via === "blast" ? blastT(false) + 0.02 + 0.035 * nthBlast++ : passTime(k.x, k.y);
-      return { e, x: k.x, y: k.y, t, ang: enemyAng(a, e), d: k.late || k.via === "blast" ? [1, 0] : dirOfCell(k.x, k.y), shard: e.type !== "d" };
+      const t = k.via === "crush" || k.via === "splash" ? TE + 0.02 + 0.035 * nthBlast++ : k.late ? (k.via === "ray" ? tFire + 0.03 : k.via === "blast" ? blastT(true) + 0.02 : TE + TIME.enemyMove * 0.85) + 0.035 * nthLate++ : k.via === "blast" ? blastT(false) + 0.02 + 0.035 * nthBlast++ : passTime(k.x, k.y);
+      return { e, x: k.x, y: k.y, t, ang: enemyAng(a, e), d: k.late || k.via === "blast" || k.via === "crush" || k.via === "splash" ? [1, 0] : dirOfCell(k.x, k.y), shard: e.type !== "d" };
     }).filter(Boolean);
     const splitEv = ev.filter((e) => e.type === "split");
     const born = b.enemies.filter((e) => !a.enemies.some((q) => q.id === e.id)).map((e) => {
@@ -3773,7 +3843,7 @@
       const parent = sp && killed.find((k) => k.x === sp.x && k.y === sp.y);
       return { e, t: parent ? parent.t + 0.12 : TE + TIME.enemyMove * 0.8 };
     });
-    const trailCells = (a.trail || []).concat(dash && a.boons && a.boons.includes("trail") ? [[a.px, a.py]].concat(cells.slice(0, -1)) : []);
+    const trailCells = (a.trail || []).concat(dash && a.boons && a.boons.includes("trail") ? cells.slice(0, -1).filter((c) => !isMirror(a.obj[c[1] * W + c[0]])) : []);
     const recoils = ev.filter((e) => e.type === "recoil");
     const rushes = ev.filter((e) => e.type === "rush");
     const picked = ev.filter((e) => e.type === "shard").map((e) => ({ x: e.x, y: e.y, t: passTime(e.x, e.y) }));
@@ -4080,6 +4150,7 @@
       if (hud.score !== void 0 && t >= TE) hud.score = b.score;
       if (popped) {
         hud.cd = tideCountdown(b);
+        hud.held = hudOf(b).held;
       }
       const flood = tideEv && t >= tT ? { ring: b.dark - 1, p: ramp(t, tT, tT + TIME.tide) } : null;
       const ending = won || lost;
@@ -4981,6 +5052,7 @@
   if (params.get("pmode") === "2") urlRules.prismMode = 2;
   if (params.has("tidestop")) urlRules.tideStop = params.get("tidestop") !== "0";
   if (/^[0-3]$/.test(params.get("extra") || "")) urlRules.extra = Number(params.get("extra"));
+  if (params.has("oldtide")) Object.assign(urlRules, OLD_TIDE_RULES);
   if (params.has("legacy")) urlRules.content = false;
   if (urlRules.content === false && urlRules.extra === void 0) urlRules.extra = 1;
   var best = { score: 0, floor: 0 };
@@ -5063,6 +5135,7 @@
     sound: audio.settings(),
     prism: state.prismMax > 0 ? state.prismMode : 0,
     tideStop: state.tideStop,
+    freeze: state.freeze,
     touch: touchMode,
     charge: state.status === "playing" && state.energy === 0 && !state.chaining,
     chain: state.status === "playing" && state.chaining,
