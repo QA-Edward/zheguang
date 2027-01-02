@@ -140,7 +140,9 @@
   var NEST_CD = 4;
   var NEST_ODDS = [50, 90];
   var ENEMY_CAP = 12;
-  var tideStartPush = (floor) => floor <= 3 ? 4 - floor : floor >= 8 ? -1 : 0;
+  var tideStartPush = (floor, press) => floor <= 3 ? 4 - floor : press ? floor === 4 ? 2 : floor <= 7 ? 1 : 0 : floor >= 8 ? -1 : 0;
+  var STRIKE = { C: "ring", D: "ring", S: "wide", G: "thrust" };
+  var STRIKE_FROM = 4;
   var MIRROR_CAP = 8;
 
   // src/sim/state.js
@@ -173,7 +175,8 @@
   var zoneName = (s) => ZONES[(s.zone || zoneOf(s.floor)) - 1].name;
   var VARIANTS = ["A", "B", "C"];
   var OLD_TIDE_RULES = { freeze: false, t0: 7, k: 5 };
-  var DEFAULT_RULES = { variant: "B", t0: 3, k: 2, shields: 2, facing: "last", chain: true, tideFull: true, extra: 0, tideStop: false, prismMax: 0, prismMode: 1, content: true, freeze: true };
+  var DEFAULT_RULES = { variant: "B", t0: 3, k: 3, shields: 2, facing: "last", chain: true, tideFull: true, extra: 0, tideStop: false, prismMax: 0, prismMode: 1, content: true, freeze: true, press: true };
+  var PRE_PRESS_K = 2;
   var PRISM_LIMIT = 6;
   var PRISM_TURN_CAP = 8;
   var DEFAULT_VARIANT = DEFAULT_RULES.variant;
@@ -192,7 +195,7 @@
     const o = Object.assign({}, DEFAULT_RULES, opts || {});
     const int = (v, d) => Number.isInteger(v) && v >= 0 ? v : d;
     const content = o.content !== false && !(o.prismMax > 0) && o.tideStop !== true;
-    const raw = opts || {}, frozen = content && o.freeze === true;
+    const raw = opts || {}, frozen = content && o.freeze === true, press = content && o.press !== false;
     const s = {
       seed: seed >>> 0,
       rng: { s: seed >>> 0 },
@@ -200,7 +203,7 @@
       // 沒指定 t0／k 時：凍潮用新的預設（3／2）；凍潮沒開（舊規則、?prism、?tidestop、?legacy、freeze:false）用原本的 7／5，
       // 這樣舊規則的局和改版前一模一樣（3／2 是配著「有擊殺就不倒數」調的，單獨用會太緊）。
       t0: int(raw.t0, frozen ? DEFAULT_RULES.t0 : OLD_TIDE_RULES.t0),
-      k: Math.max(1, int(raw.k, frozen ? DEFAULT_RULES.k : OLD_TIDE_RULES.k)),
+      k: Math.max(1, int(raw.k, frozen ? press ? DEFAULT_RULES.k : PRE_PRESS_K : OLD_TIDE_RULES.k)),
       shields: int(o.shields, DEFAULT_RULES.shields),
       facing: o.facing === "intent" ? "intent" : "last",
       chain: o.chain === true,
@@ -213,6 +216,8 @@
       // 折射點，由舊到新：{ x, y, d }
       content,
       // v0.5 內容擴充
+      press: content && o.press !== false,
+      // v0.5c「攻擊範圍」：第 STRIKE_FROM 層起，用走的敵人落腳時會連旁邊的格子一起打（false = v0.5b 的敵人與暗潮節奏，對照用）
       freeze: frozen,
       // 凍潮：有擊殺的回合暗潮不前進（v0.5b 預設；false = v0.5 原本的固定時刻表，對照用）
       tidePush: 0,
@@ -332,12 +337,17 @@
     const toPlayer = bfs(s, s.px, s.py, null);
     if (s.content) {
       const aim2 = aimMap(s);
+      const on = s.press && s.floor >= STRIKE_FROM;
       for (const e of s.enemies) {
         if (e.fresh) e.intent = { k: "wake" };
         else if (e.stun) e.intent = { k: "stun" };
         else if (e.type === "T") e.intent = turretIntentV5(s, e, aim2);
         else if (e.type === "N") e.intent = nestIntent(s, e, toPlayer);
-        else e.intent = e.type === "G" && chargeIntent(s, e) || chaserIntent(s, e, toPlayer);
+        else {
+          const it = e.type === "G" && chargeIntent(s, e) || chaserIntent(s, e, toPlayer);
+          if (it.k === "move" && on && STRIKE[e.type]) it.strike = strikeCells(s, e, it);
+          e.intent = it;
+        }
         if (e.type === "S" && s.facing === "intent") e.face = intentDir(e, e.intent) || e.face;
       }
       return;
@@ -356,6 +366,19 @@
     const out = prisms.filter((p) => p.x !== x || p.y !== y);
     out.push({ x, y, d });
     while (out.length > max) out.shift();
+    return out;
+  }
+  function strikeCells(s, e, it) {
+    const d = intentDir(e, it), shape = STRIKE[e.type], out = [];
+    const add = (x, y) => {
+      if (inBounds(x, y) && !solid(s, x, y) && !(x === e.x && y === e.y)) out.push([x, y]);
+    };
+    if (shape === "thrust") add(it.x + DIRS[d][0], it.y + DIRS[d][1]);
+    else if (shape === "ring") {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) add(it.x + dx, it.y + dy);
+    } else if (shape === "wide") {
+      for (const k of DIR_KEYS) if (k !== d && k !== OPPOSITE[d]) add(it.x + DIRS[k][0], it.y + DIRS[k][1]);
+    }
     return out;
   }
   function chaserIntent(s, e, toPlayer) {
@@ -750,6 +773,7 @@
     const on = (cells) => cells.some((c) => c[0] === s.px && c[1] === s.py);
     for (const e of s.enemies) {
       const it = e.intent;
+      if (it && it.k === "move" && it.strike && on(it.strike)) return true;
       if (!it || it.k !== "fire" && it.k !== "charge") continue;
       if (on(it.cells)) return true;
       if (it.hit && it.hit.k === "lamp" && on(blastPlan(s, [[it.hit.x, it.hit.y]]).cells)) return true;
@@ -839,6 +863,12 @@
       s.walls = walls;
       s.obj = obj;
       if (!ok || !allOpenCellsConnected(s)) continue;
+      if (obj.some((o) => o === "K" || o === "L")) {
+        s.obj = obj.map((o) => o === "K" || o === "L" ? 0 : o);
+        const fine = allOpenCellsConnected(s);
+        s.obj = obj;
+        if (!fine) continue;
+      }
       let open = 0;
       for (let i = 0; i < W * H; i++) if (!solid(s, i % W, (i - i % W) / W)) open++;
       if (open >= 30) break;
@@ -848,7 +878,7 @@
     s.prisms = [];
     s.trail = [];
     s.filmUsed = false;
-    s.tidePush = s.freeze ? tideStartPush(s.floor) : 0;
+    s.tidePush = s.freeze ? tideStartPush(s.floor, s.press) : 0;
     s.hold = false;
     s.killMark = s.kills;
     s.dark = 0;
@@ -929,6 +959,7 @@
       kills: s.kills,
       filmUsed: s.filmUsed,
       trail: s.trail,
+      press: s.press,
       enemies: s.enemies.map((e) => Object.assign({}, e)),
       // intent 不就地修改，共用即可
       shards: s.shards.map((c) => ({ x: c.x, y: c.y })),
@@ -1292,12 +1323,19 @@
       const it = e.intent;
       if (it.k === "move") {
         if (e.type === "S" && s.facing === "last") e.face = intentDir(e, it);
+        const code = e.type === "D" ? "P" : e.type === "d" ? "F" : e.type;
         if (it.x === s.px && it.y === s.py) {
-          if (e.type !== "T" && e.type !== "N") hurt(e.type === "D" ? "P" : e.type === "d" ? "F" : e.type);
-        } else if (!solid(s, it.x, it.y) && !enemyAt(s, it.x, it.y)) {
-          e.x = it.x;
-          e.y = it.y;
-          if (enterTrail(e)) kill(e, "trail");
+          if (e.type !== "T" && e.type !== "N") hurt(code);
+        } else {
+          if (!solid(s, it.x, it.y) && !enemyAt(s, it.x, it.y)) {
+            e.x = it.x;
+            e.y = it.y;
+            if (enterTrail(e)) kill(e, "trail");
+          }
+          if (it.strike && s.enemies.includes(e) && it.strike.some((c) => c[0] === s.px && c[1] === s.py)) {
+            events.push({ type: "strike", id: e.id, x: s.px, y: s.py });
+            hurt(code);
+          }
         }
       } else if (it.k === "fire") {
         for (const c of it.cells) {
@@ -1390,7 +1428,7 @@
   // src/sim/hash.js
   function intentStr(it) {
     if (!it) return "-";
-    if (it.k === "move") return "m" + it.x + "," + it.y;
+    if (it.k === "move") return "m" + it.x + "," + it.y + (it.strike ? "*" + it.strike.map((c) => c[0] + "," + c[1]).join(";") : "");
     if (it.k === "fire") return "f" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";") + (it.hit ? ">" + it.hit.k + it.hit.x + "," + it.hit.y : "");
     if (it.k === "charge") return "g" + it.dir + it.cells.map((c) => c[0] + "," + c[1]).join(";") + (it.hit ? ">" + it.hit.k + it.hit.x + "," + it.hit.y : "");
     if (it.k === "spawn") return "p" + it.cd + (it.x === void 0 ? "" : "@" + it.x + "," + it.y);
@@ -2682,11 +2720,23 @@
     bakeStatic(st);
     return true;
   }
+  var STRIKE_BANDS = [[0.3, 0.42], [0.7, 0.82], [1.18, 1.3], [1.58, 1.7]];
+  function strikeBand(x, y, c0, c1) {
+    const top = (c) => c <= CELL ? [x + c, y] : [x + CELL, y + c - CELL], left = (c) => c <= CELL ? [x, y + c] : [x + c - CELL, y + CELL];
+    return [top(c0), top(c1), left(c1), left(c0)];
+  }
   function threatCell(P, t, clock) {
     const x = L2.BX + t.x * CELL, y = L2.BY + t.y * CELL, k = THREAT_CORNER + clock.corner;
     if (t.kind === "hit") {
       P.knock(rect(x, y, CELL, CELL), 0, "c");
       P.ink(rect(x, y, CELL, CELL), "r", (TONE.threat + clock.threat) * t.tone);
+    } else if (t.kind === "strike") {
+      for (const [c0, c1] of STRIKE_BANDS) {
+        const band = poly(strikeBand(x, y, c0 * CELL, c1 * CELL));
+        P.knock(band, 0, "c");
+        P.ink(band, "r", Math.min(1, (0.8 + clock.threat * 2) * t.tone));
+      }
+      if (!t.corner) return;
     }
     if (t.tone < 0.5) return;
     for (const [px, py, sx, sy] of [[x, y, 1, 1], [x + CELL, y, -1, 1], [x, y + CELL, 1, -1], [x + CELL, y + CELL, -1, -1]]) {
@@ -3137,6 +3187,7 @@
     ["N", "\u5B75\u5DE2\uFF1A\u4E0D\u52D5\uFF1B\u6578\u5B57\u5012\u6578\u5230 1 \u4E4B\u5F8C\u751F\u4E00\u96BB\u8FFD\u5175"],
     ["oB", "\u4E0A\u5149\uFF1A\u6BCF\u6E05\u4E00\u5C64\u4E09\u9078\u4E00\uFF0C\u62FF\u5230\u7684\u5217\u5728\u89D2\u843D"]
   ];
+  var HELP_STRIKE = ["X", `\u659C\u7D0B\u683C\uFF1A\u7B2C ${STRIKE_FROM} \u5C64\u8D77\uFF0C\u6575\u4EBA\u843D\u8173\u6642\u9023\u659C\u7D0B\u683C\u4E00\u8D77\u6253\uFF0C\u7AD9\u4E0A\u53BB \u22121\u3002\u8FFD\u5175\u3001\u5206\u88C2\u9AD4\u6383\u4E00\u5708\uFF0C\u76FE\u5175\u6383\u5169\u5074\uFF0C\u885D\u92D2\u7378\u591A\u523A\u4E00\u683C`];
   var HELP_SCORE = "\u5206\u6578\uFF1A\u64CA\u6BBA 10\u3000\u6E05\u4E00\u5C64 50\u3000\u4E00\u6B21\u885D\u523A\u6BBA N \u96BB\u518D\u52A0 N\xD7N\xD710\u3000\u901A\u95DC\u6642\u6BCF\u9EDE\u751F\u547D 100";
   var HELP_KEYS = [
     ["\u65B9\u5411\u9375\uFF0FWASD", "\u8D70\u4E00\u683C"],
@@ -3211,7 +3262,7 @@
     for (; ; ) {
       const hp = ty("help") * sc2, lp = ty("label") * sc2, lh = hp * 1.32, llh = lp * 1.45;
       const kx = p2 ? 4 : Math.max(...keys.map((k) => measure(k[0], font(lp)))) + 12;
-      const rows = (p2 ? HELP_ROWS2 : HELP_ROWS.concat(ui.prism ? [ui.prism === 2 ? HELP_PRISM2 : HELP_PRISM] : [])).map(([kind, line]) => {
+      const rows = (p2 ? ui.press ? HELP_ROWS2.slice(0, 7).concat([HELP_STRIKE], HELP_ROWS2.slice(7)) : HELP_ROWS2 : HELP_ROWS.concat(ui.prism ? [ui.prism === 2 ? HELP_PRISM2 : HELP_PRISM] : [])).map(([kind, line]) => {
         if (kind === "D" && ui.tideStop) line = HELP_TIDESTOP;
         else if (kind === "D" && ui.freeze) line = HELP_FREEZE;
         const ls = wrap(line, hp, BOARD - 92 - 8);
@@ -3266,7 +3317,13 @@
         gateAt(P, 0, 0, {});
         P.pop();
       } else if (r.kind === "oB") boonIcon(P, "film", cx, cy, 1.1);
-      else if (r.kind === "eD") {
+      else if (r.kind === "X") {
+        const q = 58 * k, sx = cx - q / 2, sy = cy - q / 2;
+        for (const [c0, c1] of STRIKE_BANDS) {
+          const t = (c) => c <= q ? [sx + c, sy] : [sx + q, sy + c - q], l = (c) => c <= q ? [sx, sy + c] : [sx + c - q, sy + q];
+          P.ink(poly([t(c0 * q), t(c1 * q), l(c1 * q), l(c0 * q)]), "r");
+        }
+      } else if (r.kind === "eD") {
         body(P, SPLITTER, cx - 12, cy, 0, k * 0.9, {});
         body(P, FRAGMENT, cx + 16, cy, 0, k * 0.9, { tone: 0.5 });
       } else if (r.kind === "N") {
@@ -3406,7 +3463,7 @@
     if (v.message) wrap(v.message, ty("msg"), m.maxW, m.lines).forEach((ln, i) => label(ln, m.x, m.y + i * (m.lh || 0), font(ty("msg")), m.align || "center", KEY));
     label("\u7A2E\u5B50 " + h.seed, L2.seed.x, L2.seed.y, font(11 * L2.ts), L2.seed.align || "center", INK.c);
   }
-  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false, freeze: false, content: false, best: null };
+  var NO_UI = { sound: null, touch: false, charge: false, chain: false, confirm: false, pressed: null, prism: 0, tideStop: false, freeze: false, press: false, content: false, best: null };
   var DIRTY_PAD = 12;
   var DIRTY_MAX = 24;
   function render(v, ui, cells) {
@@ -3515,20 +3572,29 @@
   }
   function threatsOf(s, tone) {
     const out = [];
-    const add = (x, y, kind) => {
+    const RANK = { move: 0, strike: 1, hit: 2 };
+    const add = (x, y, kind, id) => {
       const same = out.find((t) => t.x === x && t.y === y);
-      if (same) {
-        if (kind === "hit") same.kind = "hit";
-      } else out.push({ x, y, kind, tone });
+      if (!same) {
+        out.push({ x, y, kind, tone, ids: [id] });
+        return;
+      }
+      same.ids.push(id);
+      if (RANK[kind] > RANK[same.kind]) {
+        if (same.kind === "move" && kind === "strike") same.corner = true;
+        same.kind = kind;
+      } else if (kind === "move" && same.kind === "strike") same.corner = true;
     };
     for (const e of s.enemies) {
       const it = e.intent;
       if (!it) continue;
-      if (it.k === "move") add(it.x, it.y, e.type === "T" ? "move" : "hit");
-      else if (it.k === "spawn" && it.x !== void 0) add(it.x, it.y, "move");
+      if (it.k === "move") {
+        add(it.x, it.y, e.type === "T" ? "move" : "hit", e.id);
+        if (it.strike) for (const c of it.strike) add(c[0], c[1], "strike", e.id);
+      } else if (it.k === "spawn" && it.x !== void 0) add(it.x, it.y, "move", e.id);
       else if ((it.k === "fire" || it.k === "charge") && it.hit) {
-        add(it.hit.x, it.hit.y, "move");
-        if (it.hit.k === "lamp" && s.obj) for (const c of blastPlan(s, [[it.hit.x, it.hit.y]]).cells) add(c[0], c[1], "hit");
+        add(it.hit.x, it.hit.y, "move", e.id);
+        if (it.hit.k === "lamp" && s.obj) for (const c of blastPlan(s, [[it.hit.x, it.hit.y]]).cells) add(c[0], c[1], "hit", e.id);
       }
     }
     return out;
@@ -3851,6 +3917,10 @@
     const movers = enemyPhase ? a.enemies.filter((e) => !killed.some((k) => k.e === e) && b.enemies.some((q) => q.id === e.id)) : [];
     const startOf = (e) => TE + Math.max(0, movers.indexOf(e)) % 3 * TIME.enemyStagger;
     const attackers = movers.filter((e) => e.type !== "T" && e.intent.k === "move" && e.intent.x === b.px && e.intent.y === b.py);
+    const strikerOf = (h) => {
+      const i = ev.indexOf(h);
+      return i > 0 && ev[i - 1].type === "strike" ? a.enemies.find((q) => q.id === ev[i - 1].id) : null;
+    };
     const tT = TE + TIME.tideDelay;
     const used = [];
     const hurts = ev.filter((e) => e.type === "hurt").map((e) => {
@@ -3864,6 +3934,8 @@
         const g = a.enemies.find((q) => q.type === "G" && q.intent.k === "charge");
         return { by: "G", t: TE + TIME.enemyMove, d: g ? DIRS[g.intent.dirs[g.intent.dirs.length - 1] || g.intent.dir] : [1, 0] };
       }
+      const sk = strikerOf(e);
+      if (sk) return { by: e.by, t: startOf(sk) + TIME.enemyMove * TIME.enemyHit, d: dirTo(sk.intent.x, sk.intent.y, b.px, b.py) };
       const who = { P: "D", F: "d" }[e.by] || e.by;
       const at = attackers.find((q) => q.type === who && !used.includes(q)) || attackers.find((q) => !used.includes(q));
       if (at) used.push(at);
@@ -4118,7 +4190,8 @@
         if (tone > 0.02) charges = liveCharges().map((c) => Object.assign(c, { fire: tone }));
       } else if (!enemyPhase || t < TE) charges = liveCharges();
       if (!enemyPhase || t < TE) {
-        threats = threatsOf(a, 1).filter((th) => !killed.some((k) => t >= k.t && k.e.intent.k === "move" && k.e.intent.x === th.x && k.e.intent.y === th.y && !a.enemies.some((q) => q !== k.e && !killed.some((z) => z.e === q) && q.intent.k === "move" && q.intent.x === th.x && q.intent.y === th.y)));
+        const gone = (id) => killed.some((k) => k.e.id === id && t >= k.t && k.e.intent.k === "move");
+        threats = threatsOf(a, 1).filter((th) => !th.ids.every(gone));
         rays = liveRays();
       } else if (!popped) {
         if (t < tFire) rays = liveRays();
@@ -4127,7 +4200,8 @@
           const tone = fp < 0.45 ? 1 : 1 - steps(ramp(fp, 0.45, 1), 3);
           rays = a.enemies.filter((e) => e.intent.k === "fire" && b.enemies.some((q) => q.id === e.id)).map((e) => Object.assign(lineOf(e), { fire: tone }));
         }
-        threats = threatsOf(a, 1).filter((th) => attackers.some((e) => e.intent.x === th.x && e.intent.y === th.y && ramp(t, startOf(e), startOf(e) + TIME.enemyMove) < TIME.enemyHit));
+        const pending = (e) => ramp(t, startOf(e), startOf(e) + TIME.enemyMove) < TIME.enemyHit;
+        threats = threatsOf(a, 1).filter((th) => attackers.some((e) => e.intent.x === th.x && e.intent.y === th.y && pending(e)) || th.kind === "strike" && th.ids.some((id) => movers.some((e) => e.id === id && e.intent.k === "move" && e.intent.strike && pending(e))));
       } else if (b.status === "playing") {
         const tone = 0.5 + 0.5 * steps(ramp(t, tPop, tPop + TIME.intentPop), 2);
         threats = threatsOf(b, tone);
@@ -5044,6 +5118,7 @@
   var lat = [];
   var aim = null;
   var pressed = null;
+  var boonDown = -1;
   var confirmUntil = 0;
   var endedAt = -1e9;
   var touchMode = params.has("touch") || window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0 && !window.matchMedia("(hover: hover)").matches;
@@ -5053,6 +5128,7 @@
   if (params.has("tidestop")) urlRules.tideStop = params.get("tidestop") !== "0";
   if (/^[0-3]$/.test(params.get("extra") || "")) urlRules.extra = Number(params.get("extra"));
   if (params.has("oldtide")) Object.assign(urlRules, OLD_TIDE_RULES);
+  if (params.has("nopress")) urlRules.press = false;
   if (params.has("legacy")) urlRules.content = false;
   if (urlRules.content === false && urlRules.extra === void 0) urlRules.extra = 1;
   var best = { score: 0, floor: 0 };
@@ -5136,6 +5212,7 @@
     prism: state.prismMax > 0 ? state.prismMode : 0,
     tideStop: state.tideStop,
     freeze: state.freeze,
+    press: !!state.press,
     touch: touchMode,
     charge: state.status === "playing" && state.energy === 0 && !state.chaining,
     chain: state.status === "playing" && state.chaining,
@@ -5368,6 +5445,7 @@
     sceneSeq++;
     notice = "";
     confirmUntil = 0;
+    boonDown = -1;
     cursor = -1;
     noteBest();
     const ended = next.status === "won" || next.status === "lost";
@@ -5529,9 +5607,12 @@
     else act("W");
   });
   boonBtns.forEach((el, i) => {
-    button(el, "boon" + i, () => {
+    el.addEventListener("pointerdown", () => {
+      boonDown = i;
+    });
+    button(el, "boon" + i, (ev) => {
       if (helpOpen) toggleHelp(false);
-      else act("P" + i);
+      else if (ev && ev.detail === 0 || boonDown === i) act("P" + i);
     });
     el.addEventListener("pointerenter", (ev) => {
       if (ev.pointerType === "mouse" && cursor !== i) {
